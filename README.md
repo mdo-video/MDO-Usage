@@ -23,4 +23,4 @@ Lo smoke test CI verifica installazione e monitoraggio su controlli sintetici (n
 
 ## Firma
 Prima pubblicazione: chiave dedicata e backup PKCS12 cifrato, password protetta con la chiave pubblica di recupero MDO già presente nell'ecosistema. Nessuna chiave privata in repository.
-Aggiornamenti: ripristino con `MDO_USAGE_RECOVERY_PRIVATE` (secret Actions riservato), verifica firma precedente, nessun cambio di chiave. Il workflow non rilascia APK con una nuova firma se esiste già una release.
+Aggiornamenti: firma centrale nello Store MDO tramite recupero isolato della chiave dedicata, verifica firma precedente, nessun cambio di chiave. Nessuna credenziale aggiuntiva viene copiata in questo repository. Il workflow non rilascia APK con una nuova firma se esiste già una release.

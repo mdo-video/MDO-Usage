@@ -2,6 +2,7 @@ name: MDO Usage Android
 on:
   push:
     branches: [main]
+    paths: ['app/**', 'fixture/**', 'tests/**', 'tools/**', '*.gradle.kts']
   workflow_dispatch:
 permissions:
   contents: read
@@ -76,7 +77,6 @@ jobs:
       - name: Sign and publish
         env:
           GH_TOKEN: ${{ github.token }}
-          RECOVERY_PRIVATE: ${{ secrets.MDO_USAGE_RECOVERY_PRIVATE }}
         run: |
           set -euo pipefail
           umask 077
@@ -93,7 +93,7 @@ jobs:
             echo "Release già esistente; non sovrascrivo."
             exit 0
           fi
-          RELEASES=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases")
+          RELEASES=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases" | jq flatten)
           FIRST=$(jq -r '[.[] | select(any(.assets[]; .name=="signing-recovery.p12"))] | last | .tag_name // ""' <<< "$RELEASES")
           LATEST=$(jq -r '[.[] | select(.draft==false and .prerelease==false and any(.assets[]; .name=="MDO-Usage.apk"))][0].tag_name // ""' <<< "$RELEASES")
           if [ -z "$FIRST" ]; then
@@ -102,15 +102,18 @@ jobs:
             echo "::add-mask::$KEY_PASSWORD"
             keytool -genkeypair -storetype PKCS12 -keystore "$DIR/signing-recovery.p12" -storepass:env KEY_PASSWORD -keypass:env KEY_PASSWORD -alias usage -keyalg RSA -keysize 3072 -validity 10000 -dname 'CN=MDO Usage,O=MDO,C=IT'
             printf %s "$KEY_PASSWORD" | openssl pkeyutl -encrypt -pubin -inkey tools/recovery-public.pem -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -out "$DIR/signing-password.enc"
+            "$SIGN" sign --ks "$DIR/signing-recovery.p12" --ks-key-alias usage --ks-pass env:KEY_PASSWORD --key-pass env:KEY_PASSWORD --out "$APK" "$UNSIGNED"
           else
-            test -n "$RECOVERY_PRIVATE" || { echo "Original signing key recovery required. No APK published."; exit 1; }
-            gh release download "$FIRST" --repo "$GITHUB_REPOSITORY" --pattern 'signing-*' --dir "$DIR"
-            printf '%s\n' "$RECOVERY_PRIVATE" > "$DIR/private.pem"
-            export KEY_PASSWORD=$(openssl pkeyutl -decrypt -inkey "$DIR/private.pem" -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -in "$DIR/signing-password.enc")
-            echo "::add-mask::$KEY_PASSWORD"
-            rm "$DIR/private.pem"
+            # Reuse the central MDO signing service. No recovery secret is copied into this repository.
+            HANDOFF="usage-signed-v1.0.$GITHUB_RUN_NUMBER-${GITHUB_SHA:0:12}"
+            for i in {1..60}; do
+              if gh release download "$HANDOFF" --repo mdo-video/MDO-App-Store --pattern "$APK" --clobber --dir . 2>/dev/null; then break; fi
+              sleep 20
+            done
+            test -s "$APK"
+            INFO=$("$AAPT" dump badging "$APK" | sed -n '1p')
+            [[ "$INFO" == "package: name='it.mdovideo.usage' versionCode='$GITHUB_RUN_NUMBER' versionName='1.0.$GITHUB_RUN_NUMBER'"* ]]
           fi
-          "$SIGN" sign --ks "$DIR/signing-recovery.p12" --ks-key-alias usage --ks-pass env:KEY_PASSWORD --key-pass env:KEY_PASSWORD --out "$APK" "$UNSIGNED"
           "$SIGN" verify --print-certs "$APK" | tee "$DIR/cert.txt"
           SIGNER=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$DIR/cert.txt")
           [[ "$SIGNER" =~ ^[0-9a-f]{64}$ ]]

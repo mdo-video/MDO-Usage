@@ -38,5 +38,5 @@ assert rows[0][0]=='THINKING', rows
 assert c.execute('SELECT SUM(millis) FROM activity').fetchone()[0]>0
 print('Synthetic Android smoke: one send, Thinking, active time recorded.')
 PY
-adb shell settings put secure enabled_accessibility_services ''
-adb shell settings put secure accessibility_enabled 0
+adb shell settings delete secure enabled_accessibility_services || true
+adb shell settings put secure accessibility_enabled 0 || true
