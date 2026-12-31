@@ -1,0 +1,128 @@
+name: MDO Usage Android
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mdo-usage-release
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - name: Test rilevamento
+        run: |
+          mkdir -p /tmp/usage-test
+          javac -d /tmp/usage-test app/src/main/java/it/mdovideo/usage/Signals.java tests/SignalsTest.java
+          java -cp /tmp/usage-test it.mdovideo.usage.SignalsTest
+      - name: Build
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+        run: gradle :app:assembleRelease :app:assembleDebug :fixture:assembleDebug --no-daemon
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Smoke test on Android
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_7
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash tests/smoke.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: usage-unsigned
+          path: |
+            app/build/outputs/apk/release/app-release-unsigned.apk
+            tools/recovery-public.pem
+          if-no-files-found: error
+          retention-days: 1
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools build-tools;35.0.0'
+      - uses: actions/download-artifact@v4
+        with:
+          name: usage-unsigned
+      - name: Sign and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECOVERY_PRIVATE: ${{ secrets.MDO_USAGE_RECOVERY_PRIVATE }}
+        run: |
+          set -euo pipefail
+          umask 077
+          DIR=$(mktemp -d)
+          trap 'rm -rf "$DIR"' EXIT
+          TAG="v1.0.$GITHUB_RUN_NUMBER"
+          SIGN="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          UNSIGNED=app/build/outputs/apk/release/app-release-unsigned.apk
+          APK=MDO-Usage.apk
+          INFO=$("$AAPT" dump badging "$UNSIGNED" | sed -n '1p')
+          [[ "$INFO" == "package: name='it.mdovideo.usage' versionCode='$GITHUB_RUN_NUMBER' versionName='1.0.$GITHUB_RUN_NUMBER'"* ]]
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release già esistente; non sovrascrivo."
+            exit 0
+          fi
+          RELEASES=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases")
+          FIRST=$(jq -r '[.[] | select(any(.assets[]; .name=="signing-recovery.p12"))] | last | .tag_name // ""' <<< "$RELEASES")
+          LATEST=$(jq -r '[.[] | select(.draft==false and .prerelease==false and any(.assets[]; .name=="MDO-Usage.apk"))][0].tag_name // ""' <<< "$RELEASES")
+          if [ -z "$FIRST" ]; then
+            test -z "$LATEST"
+            export KEY_PASSWORD=$(openssl rand -hex 32)
+            echo "::add-mask::$KEY_PASSWORD"
+            keytool -genkeypair -storetype PKCS12 -keystore "$DIR/signing-recovery.p12" -storepass:env KEY_PASSWORD -keypass:env KEY_PASSWORD -alias usage -keyalg RSA -keysize 3072 -validity 10000 -dname 'CN=MDO Usage,O=MDO,C=IT'
+            printf %s "$KEY_PASSWORD" | openssl pkeyutl -encrypt -pubin -inkey tools/recovery-public.pem -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -out "$DIR/signing-password.enc"
+          else
+            test -n "$RECOVERY_PRIVATE" || { echo "Original signing key recovery required. No APK published."; exit 1; }
+            gh release download "$FIRST" --repo "$GITHUB_REPOSITORY" --pattern 'signing-*' --dir "$DIR"
+            printf '%s\n' "$RECOVERY_PRIVATE" > "$DIR/private.pem"
+            export KEY_PASSWORD=$(openssl pkeyutl -decrypt -inkey "$DIR/private.pem" -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -in "$DIR/signing-password.enc")
+            echo "::add-mask::$KEY_PASSWORD"
+            rm "$DIR/private.pem"
+          fi
+          "$SIGN" sign --ks "$DIR/signing-recovery.p12" --ks-key-alias usage --ks-pass env:KEY_PASSWORD --key-pass env:KEY_PASSWORD --out "$APK" "$UNSIGNED"
+          "$SIGN" verify --print-certs "$APK" | tee "$DIR/cert.txt"
+          SIGNER=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$DIR/cert.txt")
+          [[ "$SIGNER" =~ ^[0-9a-f]{64}$ ]]
+          if [ -n "$LATEST" ]; then
+            gh release download "$LATEST" --repo "$GITHUB_REPOSITORY" --pattern "$APK" --dir "$DIR"
+            OLD=$("$SIGN" verify --print-certs "$DIR/$APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+            [[ "$SIGNER" == "$OLD" ]]
+          fi
+          SHA=$(sha256sum "$APK" | cut -d' ' -f1)
+          jq -n --arg package it.mdovideo.usage --arg version "1.0.$GITHUB_RUN_NUMBER" --argjson code "$GITHUB_RUN_NUMBER" --arg sha256 "$SHA" --arg signer "$SIGNER" --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$APK" '{package:$package,version:$version,code:$code,sha256:$sha256,signer:$signer,url:$url}' > mdo-update.json
+          ASSETS=("$APK" mdo-update.json)
+          if [ -z "$FIRST" ]; then ASSETS+=("$DIR/signing-recovery.p12" "$DIR/signing-password.enc"); fi
+          gh release create "$TAG" "${ASSETS[@]}" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "MDO Usage 1.0.$GITHUB_RUN_NUMBER" --notes "Monitor locale: overlay, invii per categoria, storico e possibili limiti. Installare solo MDO-Usage.apk. Test CI con controlli sintetici, da verificare su ChatGPT reale."
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          echo "Signer SHA-256: $SIGNER" >> "$GITHUB_STEP_SUMMARY"

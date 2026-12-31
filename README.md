@@ -1,2 +1,26 @@
-# MDO-Usage
-Monitor Android locale dell’utilizzo di ChatGPT, con overlay MDO Fluid. Nessuna raccolta delle chat.
+# MDO Usage
+Monitor Android locale dell'utilizzo di ChatGPT, con overlay compatto MDO Fluid. Non è un client di chat, non accede all'account OpenAI né invia richieste.
+
+## Attivazione
+1. Installa MDO Usage.
+2. Apri **MDO Usage → Attiva monitoraggio** e abilita l'accessibilità nelle impostazioni Android. Su alcuni telefoni Android può richiedere prima di consentire le impostazioni con restrizioni nella schermata informazioni dell'app; scegliere consapevolmente, solo per MDO Usage.
+3. Torna in ChatGPT. Il popup mostra gli invii rilevati oggi; toccalo per espandere (oppure trascinalo). Uscendo da ChatGPT viene nascosto. Il servizio non esegue azioni per conto dell'utente.
+4. Nelle impostazioni dell'app puoi disattivare monitoraggio, popup e avvisi. Puoi correggere un invio mancato o erroneo e cancellare lo storico.
+
+## Precisione e privacy
+- Riconoscimento conservativo dei controlli accessibili di invio/stop e del modello visibile nella barra superiore. Un tap o transizione può non corrispondere a una richiesta effettivamente elaborata; Android può non esporre alcuni controlli. I modelli non riconoscibili sono classificati come incerti.
+- I possibili avvisi di limite sono segnali testuali euristici, non dati ufficiali. Un ripristino viene mostrato solo quando viene riconosciuto un orario futuro esplicito o una durata relativa. I conteggi osservati non costituiscono una quota.
+- Tempo in primo piano e invii osservati esclusivamente sul dispositivo. Utilizzo web, computer, altri dispositivi e costi variabili delle richieste non sono rilevabili.
+- Nessun permesso Internet, nessuna acquisizione dello schermo, nessuna registrazione dei messaggi o delle credenziali. Il servizio può ispezionare i controlli accessibili e possibili avvisi soltanto di ChatGPT; non salva stringhe ricevute, conserva esclusivamente categorie, orari e conteggi nel database privato Android. Backup Android disabilitato.
+- Notifiche facoltative dei possibili limiti. Nessuna quota inventata né blocco delle richieste.
+
+## Build
+Android 8+ (API 26), JDK 17, Android SDK 35, Gradle 8.13. Compila solo il modulo app: `gradle :app:assembleRelease`.
+`fixture` è un'app di test sintetica da installare esclusivamente nell'emulatore CI; non distribuire l'APK fixture e non distribuire questo strumento di test.
+
+Test unitari: `javac -d /tmp/usage-test app/src/main/java/it/mdovideo/usage/Signals.java tests/SignalsTest.java && java -cp /tmp/usage-test it.mdovideo.usage.SignalsTest`.
+Lo smoke test CI verifica installazione e monitoraggio su controlli sintetici (non dimostra la compatibilità con ogni release reale di ChatGPT). È necessario un test reale sul telefono.
+
+## Firma
+Prima pubblicazione: chiave dedicata e backup PKCS12 cifrato, password protetta con la chiave pubblica di recupero MDO già presente nell'ecosistema. Nessuna chiave privata in repository.
+Aggiornamenti: ripristino con `MDO_USAGE_RECOVERY_PRIVATE` (secret Actions riservato), verifica firma precedente, nessun cambio di chiave. Il workflow non rilascia APK con una nuova firma se esiste già una release.
