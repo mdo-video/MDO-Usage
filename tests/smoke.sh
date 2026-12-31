@@ -14,11 +14,13 @@ COORDS=$(python3 - <<'PY'
 import re,xml.etree.ElementTree as ET
 root=ET.parse('/tmp/mdo-fixture.xml')
 for n in root.iter('node'):
-    if n.get('text')=='Send message':
+    if (n.get('text') or '').strip().lower()=='send message':
         a,b,c,d=map(int,re.findall(r'\d+',n.get('bounds')))
         print((a+c)//2,(b+d)//2)
         break
-else: raise SystemExit('Fixture send control not visible')
+else:
+    print(ET.tostring(root.getroot(),encoding='unicode'),file=__import__('sys').stderr)
+    raise SystemExit('Fixture send control not visible')
 PY
 )
 adb shell input tap $COORDS

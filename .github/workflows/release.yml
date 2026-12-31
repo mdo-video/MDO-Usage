@@ -120,7 +120,8 @@ jobs:
             [[ "$SIGNER" == "$OLD" ]]
           fi
           SHA=$(sha256sum "$APK" | cut -d' ' -f1)
-          jq -n --arg package it.mdovideo.usage --arg version "1.0.$GITHUB_RUN_NUMBER" --argjson code "$GITHUB_RUN_NUMBER" --arg sha256 "$SHA" --arg signer "$SIGNER" --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$APK" '{package:$package,version:$version,code:$code,sha256:$sha256,signer:$signer,url:$url}' > mdo-update.json
+          BYTES=$(stat -c %s "$APK")
+          jq -n --arg repo MDO-Usage --arg package it.mdovideo.usage --arg version "1.0.$GITHUB_RUN_NUMBER" --argjson code "$GITHUB_RUN_NUMBER" --argjson bytes "$BYTES" --arg sha256 "$SHA" --arg signer "$SIGNER" --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$APK" '{schema:1,repo:$repo,apps:[{package:$package,version:$version,code:$code,min:26,target:35,bytes:$bytes,sha256:$sha256,signer:$signer,url:$url,notes:"Monitoraggio locale di ChatGPT"}]}' > mdo-update.json
           ASSETS=("$APK" mdo-update.json)
           if [ -z "$FIRST" ]; then ASSETS+=("$DIR/signing-recovery.p12" "$DIR/signing-password.enc"); fi
           gh release create "$TAG" "${ASSETS[@]}" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "MDO Usage 1.0.$GITHUB_RUN_NUMBER" --notes "Monitor locale: overlay, invii per categoria, storico e possibili limiti. Installare solo MDO-Usage.apk. Test CI con controlli sintetici, da verificare su ChatGPT reale."
