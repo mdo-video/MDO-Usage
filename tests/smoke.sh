@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+adb shell settings put global hide_error_dialogs 1 || true
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -r fixture/build/outputs/apk/debug/fixture-debug.apk
 adb shell am start -W -n it.mdovideo.usage/.MainActivity
