@@ -26,6 +26,17 @@ public class QuotaFixtureActivity extends Activity {
             int[] a=new int[2],v=new int[2];left.getLocationOnScreen(a);voice.getLocationOnScreen(v);
             android.util.Log.i("MDOFixtureSettings",(a[0]+left.getWidth())+" "+v[0]+" "+(a[1]+left.getHeight()/2));
         });
+        if(getIntent().getBooleanExtra("settings",false)){
+            add(l,"Impostazioni",26);
+            add(l,"Account",20);add(l,"Personalizza ChatGPT",20);
+            l.addView(new android.view.View(this),new LinearLayout.LayoutParams(-1,0,1));
+            EditText search=new EditText(this);
+            search.setHint("Cerca nelle impostazioni");search.setSingleLine(true);
+            l.addView(search,new LinearLayout.LayoutParams(-1,-2));
+            l.setFocusableInTouchMode(true);l.requestFocus();
+            getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+            setContentView(l);return;
+        }
         add(l,"Utilizzo e limiti",26);add(l,"Limite di utilizzo di 5 ore",20);add(l,getIntent().getIntExtra("shortPercent",77)+"% rimanente",18);add(l,"Ripristino tra 4 h e 11 min",15);
         add(l,"Limite di utilizzo settimanale",20);add(l,getIntent().getIntExtra("weekPercent",65)+"% rimanente",18);add(l,"Ripristino tra 6 giorni e 15 h",15);
         setContentView(l);

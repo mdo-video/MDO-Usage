@@ -7,7 +7,10 @@ adb shell am start -W -n it.mdovideo.usage/.MainActivity
 adb shell settings put secure enabled_accessibility_services it.mdovideo.usage/it.mdovideo.usage.UsageService
 adb shell settings put secure accessibility_enabled 1
 sleep 3
-adb shell am start -W -n mdotest.usagefixture/.FixtureActivity
+# The emulator sometimes shows a Pixel Launcher ANR over our fixture during
+# cold boot. Stop that unrelated background launcher before the synthetic run.
+adb shell am force-stop com.google.android.apps.nexuslauncher || true
+adb shell am start -S -W -n mdotest.usagefixture/.FixtureActivity
 sleep 4
 adb shell uiautomator dump /sdcard/mdo-fixture.xml
 adb pull /sdcard/mdo-fixture.xml /tmp/mdo-fixture.xml
@@ -55,7 +58,7 @@ sleep 4
 # Verify that a real accessibility scan reads the synthetic Usage page.
 # uiautomator can temporarily suppress another accessibility service; do not
 # use its own dump to prove the live service heartbeat.
-adb shell am start -W -n mdotest.usagefixture/.QuotaFixtureActivity
+adb shell am start -S -W -n mdotest.usagefixture/.QuotaFixtureActivity
 sleep 6
 # Reading the official quota settings must not require showing the popup over it.
 popup_bounds() { adb exec-out screencap | python3 tests/popup_bounds.py; }
@@ -70,7 +73,10 @@ assert_popup_hidden() {
   echo "Popup hidden on $1."
 }
 assert_popup_hidden "quota settings"
-adb shell am start -W -n mdotest.usagefixture/.FixtureActivity
+adb shell am start -S -W -n mdotest.usagefixture/.QuotaFixtureActivity --ez settings true
+sleep 3
+assert_popup_hidden "settings search"
+adb shell am start -S -W -n mdotest.usagefixture/.FixtureActivity
 sleep 4
 # The debug-only marker comes from measured native TextViews, not a mockup.
 adb logcat -d -s MDOUsageLayout:I '*:S' | grep -q 'compact_layout_valid=true'
@@ -128,7 +134,7 @@ PYQUOTA
 adb shell am start -S -W -n mdotest.usagefixture/.QuotaFixtureActivity --ei shortPercent 74 --ei weekPercent 64
 sleep 6
 assert_popup_hidden "quota settings after update"
-adb shell am start -W -n mdotest.usagefixture/.FixtureActivity
+adb shell am start -S -W -n mdotest.usagefixture/.FixtureActivity
 sleep 4
 adb logcat -d -s MDOUsageLayout:I '*:S' | grep -q 'compact_percent_update_valid=true'
 adb exec-out run-as it.mdovideo.usage cat shared_prefs/settings.xml > /tmp/usage-delta.xml
@@ -209,7 +215,7 @@ PYDRAWER
 # Switching apps removes the overlay; reopening restores the saved anchor.
 adb shell am start -W -n it.mdovideo.usage/.MainActivity
 sleep 2
-adb shell am start -W -n mdotest.usagefixture/.FixtureActivity
+adb shell am start -S -W -n mdotest.usagefixture/.FixtureActivity
 sleep 4
 read -r rx ry sx sy sw sh < <(popup_bounds)
 python3 - "$mx" "$my" "$nx" "$ny" "$rx" "$ry" "$sx" "$sy" <<'PYPERSIST'

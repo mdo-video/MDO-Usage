@@ -309,13 +309,14 @@ public final class UsageService extends AccessibilityService {
         final java.util.ArrayList<HeaderControl> headerLeft=new java.util.ArrayList<>(),headerRight=new java.util.ArrayList<>();
         int editorLength=-1;
         int nodes,visible,editors,controls,webViews;
-        boolean quotaHeader,drawerHome,drawerMore,drawerNew,drawerSettings,drawerChat;
+        boolean quotaHeader,drawerHome,drawerMore,drawerNew,drawerSettings,drawerChat,drawerClose;
         boolean settingsTitle,settingsSearch,settingsAccount,settingsPersonalize,headerBack;
         boolean navigationVisible(){
-            return drawerHome&&(drawerMore||drawerChat||drawerNew&&drawerSettings);
+            return drawerClose||drawerHome&&(drawerMore||drawerChat||drawerNew&&drawerSettings);
         }
         boolean settingsVisible(){
-            return settingsTitle||settingsSearch||settingsAccount&&settingsPersonalize||headerBack&&!chatHeader();
+            return settingsSearch||settingsAccount&&settingsPersonalize||headerBack&&!chatHeader()
+                ||settingsTitle&&composer.isEmpty()&&!chatHeader();
         }
         boolean chatHeader(){
             // Back + information buttons on settings are not a chat toolbar.
@@ -404,6 +405,8 @@ public final class UsageService extends AccessibilityService {
         // Home in the bottom tab bar, or arbitrary conversation text, is not
         // sufficient to hide the overlay.
         if(!editor&&small&&left&&y<.34f){
+            if(label.equals("close sidebar")||label.equals("close navigation menu")||label.equals("close navigation drawer")
+                ||label.equals("chiudi menu laterale")||label.equals("chiudi barra laterale"))s.drawerClose=true;
             if(label.equals("home"))s.drawerHome=true;
             if(label.equals("altro")||label.equals("more"))s.drawerMore=true;
             if(label.equals("chat")||label.equals("chats"))s.drawerChat=true;
