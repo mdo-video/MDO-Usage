@@ -18,6 +18,7 @@ public class FixtureActivity extends Activity {
         l.addView(send,new LinearLayout.LayoutParams(-1,120));
         LinearLayout composer=new LinearLayout(this);
         composer.setOrientation(LinearLayout.HORIZONTAL);
+        composer.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         EditText field=new EditText(this);field.setSingleLine(true);field.setHint("Synthetic composer");field.setContentDescription("Synthetic composer");
         composer.addView(field,new LinearLayout.LayoutParams(0,-2,1));
         Button icon=new Button(this);icon.setAllCaps(false);icon.setText("→");

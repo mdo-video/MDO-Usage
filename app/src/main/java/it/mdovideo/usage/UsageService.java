@@ -48,7 +48,8 @@ public final class UsageService extends AccessibilityService {
             info.eventTypes=AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED|AccessibilityEvent.TYPE_WINDOWS_CHANGED
                     |AccessibilityEvent.TYPE_VIEW_CLICKED|AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
                     |AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED|AccessibilityEvent.TYPE_VIEW_FOCUSED;
-            info.flags|=AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS|AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+            info.flags|=AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS|AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+                        |AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS;
             // Events are limited to the target app. The periodic foreground check
             // also hides the overlay when another app is opened.
             info.packageNames=new String[]{CHAT};
@@ -61,8 +62,10 @@ public final class UsageService extends AccessibilityService {
         if(!serviceAlive || e==null || !store.prefs.getBoolean("enabled",true)
                 || !CHAT.contentEquals(e.getPackageName()==null?"":e.getPackageName()))return;
         int type=e.getEventType();
+        Diagnostics.eventType(type);
         if(type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || !active){
-            queueScan();return;
+            queueScan();
+            if(!active)return;
         }
         long now=SystemClock.elapsedRealtime();
         if(type==AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED){
@@ -133,7 +136,7 @@ public final class UsageService extends AccessibilityService {
         Diagnostics.count(method);redraw();
     }
     private boolean editor(AccessibilityNodeInfo n){
-        if(n.isPassword()||!n.isVisibleToUser())return false;
+        if(n.isPassword())return false;
         String cls=n.getClassName()==null?"":n.getClassName().toString();
         return n.isEditable()||cls.endsWith("EditText")||
                 n.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT);
@@ -141,6 +144,7 @@ public final class UsageService extends AccessibilityService {
     private int editorLength(AccessibilityNodeInfo n){
         if(n.isShowingHintText())return 0;
         CharSequence value=n.getText();
+        if(value!=null&&n.getHintText()!=null&&android.text.TextUtils.equals(value,n.getHintText()))return 0;
         return value==null?0:value.length();
     }
     private boolean composerGeometry(Rect r,Rect frame){
@@ -201,7 +205,7 @@ public final class UsageService extends AccessibilityService {
             Scan result=new Scan(bounds);
             walk(root,result,0);
             model=result.model; modelAt=now;
-            Diagnostics.scan(!result.composer.isEmpty(),result.send,result.stop);
+            Diagnostics.scan(!result.composer.isEmpty(),result.send,result.stop,result.nodes,result.visible,result.editors,result.controls,result.webViews,root.getChildCount());
             if(!result.composer.isEmpty()){
                 lastComposer.set(result.composer);composerAt=now;
                 if(lastComposerLength>0&&result.editorLength==0)Diagnostics.edit(true);
@@ -218,14 +222,14 @@ public final class UsageService extends AccessibilityService {
     private static final class Scan{
         final Rect bounds,composer=new Rect();
         int editorLength=-1;
-        int nodes;
+        int nodes,visible,editors,controls,webViews;
         boolean send,stop,limit;
         Signals.Model model=Signals.Model.UNKNOWN;
         long reset;
         Scan(Rect b){bounds=new Rect(b);}
     }
     private boolean isControl(AccessibilityNodeInfo n){
-        if(editor(n) || !n.isVisibleToUser())return false;
+        if(editor(n))return false;
         String cls=n.getClassName()==null?"":n.getClassName().toString();
         return cls.endsWith("Button")||n.isClickable()||isComposerId(n);
     }
@@ -236,7 +240,7 @@ public final class UsageService extends AccessibilityService {
     private boolean isSend(AccessibilityNodeInfo n){return Signals.send(n.getContentDescription(),n.getViewIdResourceName())||Signals.send(n.getText(),n.getViewIdResourceName());}
     private boolean isStop(AccessibilityNodeInfo n){return Signals.stop(n.getContentDescription(),n.getViewIdResourceName())||Signals.stop(n.getText(),n.getViewIdResourceName());}
     private boolean controlSignal(AccessibilityNodeInfo n,boolean send,int depth){
-        if(editor(n)||!n.isVisibleToUser()||n.isPassword())return false;
+        if(editor(n)||n.isPassword())return false;
         if(send?isSend(n):isStop(n))return true;
         if(depth<=0||n.getChildCount()>8)return false;
         for(int i=0;i<n.getChildCount();i++){
@@ -245,40 +249,55 @@ public final class UsageService extends AccessibilityService {
         }
         return false;
     }
-    private void walk(AccessibilityNodeInfo n,Scan s,int depth){
-        if(++s.nodes>700 || depth>32 || !n.isVisibleToUser() || n.isPassword())return;
-        Rect r=new Rect();n.getBoundsInScreen(r);
-        if(editor(n)){
-            if(composerGeometry(r,s.bounds)&&(s.composer.isEmpty()||r.centerY()>s.composer.centerY())){
-                s.composer.set(r);s.editorLength=editorLength(n);
+    private void walk(AccessibilityNodeInfo root,Scan s,int ignored){
+        // Breadth-first traversal: even an invisible/unimportant wrapper can
+        // contain valid virtual children. Only on-screen target controls qualify.
+        java.util.ArrayDeque<AccessibilityNodeInfo> queue=new java.util.ArrayDeque<>();
+        queue.add(AccessibilityNodeInfo.obtain(root));
+        try{
+            while(!queue.isEmpty()&&s.nodes<1000){
+                AccessibilityNodeInfo n=queue.removeFirst();
+                try{
+                    s.nodes++;
+                    if(n.isPassword())continue;
+                    Rect r=new Rect();n.getBoundsInScreen(r);
+                    boolean onScreen=!r.isEmpty()&&Rect.intersects(r,s.bounds);
+                    if(n.isVisibleToUser())s.visible++;
+                    CharSequence cls=n.getClassName();
+                    if(cls!=null&&cls.toString().contains("WebView"))s.webViews++;
+                    boolean ed=editor(n);if(ed)s.editors++;
+                    boolean control=!ed&&isControl(n);if(control)s.controls++;
+                    if(onScreen&&ed&&composerGeometry(r,s.bounds)&&(s.composer.isEmpty()||r.centerY()>s.composer.centerY())){
+                        s.composer.set(r);s.editorLength=editorLength(n);
+                    }
+                    float y=(r.centerY()-s.bounds.top)/(float)Math.max(1,s.bounds.height());
+                    if(onScreen&&control&&(y>.35f||isComposerId(n))&&r.height()<=Fluid.dp(this,140)){
+                        if(controlSignal(n,true,2))s.send=true;
+                        if(controlSignal(n,false,2))s.stop=true;
+                    }
+                    if(onScreen&&control&&y>=0&&y<.22f&&r.height()<=Fluid.dp(this,100)&&s.model==Signals.Model.UNKNOWN){
+                        Signals.Model found=Signals.model(n.getContentDescription());
+                        if(found==Signals.Model.UNKNOWN)found=Signals.model(n.getText());
+                        if(found!=Signals.Model.UNKNOWN)s.model=found;
+                    }
+                    if(onScreen&&!ed&&!control&&n.getChildCount()==0&&(y<.24f||y>.68f)){
+                        CharSequence txt=n.getText();
+                        if(Signals.limit(txt)){
+                            s.limit=true;
+                            long reset=Signals.resetAt(txt,System.currentTimeMillis(),ZoneId.systemDefault());
+                            if(reset>0)s.reset=reset;
+                        }
+                    }
+                    if(!ed){
+                        for(int i=n.getChildCount()-1;i>=0&&queue.size()+s.nodes<1000;i--){
+                            AccessibilityNodeInfo child=n.getChild(i);
+                            if(child!=null)queue.addLast(child);
+                        }
+                    }
+                }finally{n.recycle();}
             }
-            return;
-        }
-        boolean control=isControl(n);
-        float y=(r.centerY()-s.bounds.top)/(float)Math.max(1,s.bounds.height());
-        if(control && (y>.35f||isComposerId(n)) && r.height()<=Fluid.dp(this,140)){
-            if(controlSignal(n,true,2))s.send=true;
-            if(controlSignal(n,false,2))s.stop=true;
-        }
-        // Model detection is restricted to toolbar controls, never conversation body.
-        if(control && y>=0 && y<.22f && r.height()<=Fluid.dp(this,100) && s.model==Signals.Model.UNKNOWN){
-            Signals.Model found=Signals.model(n.getContentDescription());
-            if(found==Signals.Model.UNKNOWN)found=Signals.model(n.getText());
-            if(found!=Signals.Model.UNKNOWN)s.model=found;
-        }
-        if(!control && n.getChildCount()==0 && (y<.24f||y>.68f)){
-            CharSequence txt=n.getText();
-            if(Signals.limit(txt)){
-                s.limit=true;
-                long reset=Signals.resetAt(txt,System.currentTimeMillis(),ZoneId.systemDefault());
-                if(reset>0)s.reset=reset;
-            }
-        }
-        // Traverse bottom children first: the composer must not be lost when a
-        // long transcript contains hundreds of nodes. Still check the toolbar.
-        for(int i=n.getChildCount()-1;i>=0 && s.nodes<=700;i--){
-            AccessibilityNodeInfo child=n.getChild(i);
-            if(child!=null){try{walk(child,s,depth+1);}finally{child.recycle();}}
+        }finally{
+            while(!queue.isEmpty())queue.removeFirst().recycle();
         }
     }
     private void deactivate(){
