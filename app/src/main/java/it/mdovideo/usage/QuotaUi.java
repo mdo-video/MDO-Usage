@@ -67,6 +67,14 @@ final class QuotaUi {
         if(q.expired(now))return "da verificare";
         return compactCountdown(q,now);
     }
+    static String shortTimer(UsageStore.Quota q,long now){
+        if(q==null||q.reset<=now)return "—";
+        long ms=q.reset-now;
+        String pre=q.precision>0?"≈ ":"";
+        if(ms>=86400_000L||q.precision>=86400_000L)return pre+((ms+86399999)/86400000)+" g";
+        if(ms>=3600_000L||q.precision>=3600_000L)return pre+((ms+3599999)/3600000)+" h";
+        return pre+((ms+59999)/60000)+" min";
+    }
     static String shortStatus(UsageStore.Quota a,UsageStore.Quota b,long now){
         if(a==null&&b==null)return "Tocca per leggere la quota";
         if(!known(a,now)||!known(b,now)||stale(a,now)||stale(b,now))return "Da aggiornare · tocca";
@@ -79,25 +87,25 @@ final class QuotaUi {
         final TextView shortLabel,weekLabel,shortValue,weekValue,shortTimer,weekTimer;
         Compact(Context c){
             view=Fluid.col(c);
-            title=Fluid.text(c,"QUOTA RIMANENTE",12,OVERLAY_MUTED,true);
+            title=Fluid.text(c,"QUOTA RESIDUA",10,OVERLAY_MUTED,true);
             Fluid.add(view,title,0);
             columns=Fluid.row(c);columns.setGravity(Gravity.TOP);
             LinearLayout a=Fluid.col(c),b=Fluid.col(c);
-            shortLabel=Fluid.text(c,"5 ore",14,OVERLAY_INK,true);
-            weekLabel=Fluid.text(c,"7 giorni",14,OVERLAY_INK,true);
-            shortValue=Fluid.text(c,"—",29,OVERLAY_INK,true);
-            weekValue=Fluid.text(c,"—",29,OVERLAY_INK,true);
+            shortLabel=Fluid.text(c,"5 ore",12,OVERLAY_INK,true);
+            weekLabel=Fluid.text(c,"7 giorni",12,OVERLAY_INK,true);
+            shortValue=Fluid.text(c,"—",23,OVERLAY_INK,true);
+            weekValue=Fluid.text(c,"—",23,OVERLAY_INK,true);
             for(TextView t:new TextView[]{shortValue,weekValue}){
-                t.setSingleLine(true);t.setAutoSizeTextTypeUniformWithConfiguration(18,29,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+                t.setSingleLine(true);t.setAutoSizeTextTypeUniformWithConfiguration(16,23,1,android.util.TypedValue.COMPLEX_UNIT_SP);
                 t.setIncludeFontPadding(false);
                 // Fix the height so auto-size adjusts to a narrow screen without wrapping.
                 t.setGravity(Gravity.CENTER_VERTICAL|Gravity.LEFT);
             }
-            shortTimer=Fluid.text(c,"",13,OVERLAY_MUTED,false);
-            weekTimer=Fluid.text(c,"",13,OVERLAY_MUTED,false);
+            shortTimer=Fluid.text(c,"",11,OVERLAY_MUTED,false);
+            weekTimer=Fluid.text(c,"",11,OVERLAY_MUTED,false);
             for(TextView t:new TextView[]{shortLabel,weekLabel,shortTimer,weekTimer})t.setIncludeFontPadding(false);
             Fluid.add(a,shortLabel,0);
-            int valueHeight=Fluid.dp(c,40*Math.max(1f,Math.min(1.8f,c.getResources().getConfiguration().fontScale)));
+            int valueHeight=Fluid.dp(c,29*Math.max(1f,Math.min(1.8f,c.getResources().getConfiguration().fontScale)));
             a.addView(shortValue,new LinearLayout.LayoutParams(-1,valueHeight));
             Fluid.add(a,shortTimer,0);
             Fluid.add(b,weekLabel,0);
@@ -106,19 +114,19 @@ final class QuotaUi {
             columns.addView(a,new LinearLayout.LayoutParams(0,-2,1));
             View divider=new View(c);divider.setBackgroundColor(0xFF4B5F56);
             LinearLayout.LayoutParams d=new LinearLayout.LayoutParams(Fluid.dp(c,1),-1);
-            d.leftMargin=Fluid.dp(c,10);d.rightMargin=Fluid.dp(c,10);columns.addView(divider,d);
+            d.leftMargin=Fluid.dp(c,6);d.rightMargin=Fluid.dp(c,6);columns.addView(divider,d);
             columns.addView(b,new LinearLayout.LayoutParams(0,-2,1));
-            Fluid.add(view,columns,8);
-            footer=Fluid.text(c,"",12,OVERLAY_MUTED,true);
-            Fluid.add(view,footer,8);
+            Fluid.add(view,columns,3);
+            footer=Fluid.text(c,"",10,OVERLAY_MUTED,true);
+            Fluid.add(view,footer,3);
         }
         void update(UsageStore.Quota a,UsageStore.Quota b,long now,boolean refreshing,boolean confirmed){
             Context c=view.getContext();
-            set(title,"QUOTA RIMANENTE");
+            set(title,"QUOTA RESIDUA");
             set(shortValue,percent(a,now));set(weekValue,percent(b,now));
             shortValue.setTextColor(valueColor(c,a,now,true));weekValue.setTextColor(valueColor(c,b,now,true));
-            set(shortTimer,"Rinnovo "+smallTimer(a,now));set(weekTimer,"Rinnovo "+smallTimer(b,now));
-            set(footer,refreshing?"Apri Utilizzo e limiti":confirmed?"✓ Quota aggiornata":shortStatus(a,b,now));
+            set(shortTimer,"↻ "+QuotaUi.shortTimer(a,now));set(weekTimer,"↻ "+QuotaUi.shortTimer(b,now));
+            set(footer, WebQuotaSync.enabled(c)?WebQuotaSync.label(c,true):confirmed?"✓ Quota aggiornata":known(a,now)&&known(b,now)?"Letta "+age(Math.min(a.seen,b.seen),now)+" · collega":"Collega account");
             footer.setTextColor(refreshing||stale(a,now)||stale(b,now)?LOW:OVERLAY_MUTED);
         }
         private void set(TextView view,String text){if(!android.text.TextUtils.equals(view.getText(),text))view.setText(text);}
@@ -134,7 +142,7 @@ final class QuotaUi {
     }
     static int valueColor(Context c,UsageStore.Quota q,long now,boolean overlay){
         if(!known(q,now))return overlay?OVERLAY_MUTED:Fluid.muted(c);
-        if(stale(q,now))return overlay?OVERLAY_INK:Fluid.ink(c);
+        if(stale(q,now))return overlay?OVERLAY_MUTED:Fluid.ink(c);
         if(q.left<=10)return overlay||Fluid.dark(c)?CRITICAL:0xFFAF3232;
         if(q.left<=25)return overlay||Fluid.dark(c)?LOW:0xFF8C5708;
         return overlay?Fluid.GREEN:Fluid.accent(c);
@@ -177,7 +185,7 @@ final class QuotaUi {
                 bar.setProgressTintList(ColorStateList.valueOf(color));
             }
             if(q==null){
-                renewal.setText("Apri Utilizzo e limiti");
+                renewal.setText("Rinnovo non ancora letto");
                 fresh.setText("Quota non ancora letta.");
             }else{
                 renewal.setText(q.reset==0?"Rinnovo non rilevato":q.expired(now)?"Rinnovo da verificare":"Rinnovo tra "+compactCountdown(q,now)+(q.precision==0?" · "+time(q.reset):""));

@@ -22,7 +22,7 @@ public final class MainActivity extends Activity {
     private final Handler healthHandler=new Handler(Looper.getMainLooper());
     private String lastHealth="";
     private final QuotaUi.Tile[] quotaTiles=new QuotaUi.Tile[2];
-    private String healthKey(){return access()+":"+store.prefs.getBoolean("enabled",true)+":"+Diagnostics.health();}
+    private String healthKey(){return access()+":"+store.prefs.getBoolean("enabled",true)+":"+Diagnostics.health()+":"+WebQuotaSync.state(this)+":"+WebQuotaSync.busy()+":"+WebQuotaSync.enabled(this)+":"+store.prefs.getLong("web_last_success",0);}
     private final Runnable healthRefresh=new Runnable(){
         public void run(){
             String h=healthKey();
@@ -43,7 +43,7 @@ public final class MainActivity extends Activity {
         if(b!=null){period=b.getInt("period",1);settings=b.getBoolean("settings");activityPage=b.getBoolean("activityPage");}
         render();
     }
-    @Override protected void onResume(){super.onResume();if(store!=null){render();healthHandler.removeCallbacks(healthRefresh);healthHandler.postDelayed(healthRefresh,1500);}}
+    @Override protected void onResume(){super.onResume();if(store!=null){WebQuotaSync.schedule(this);WebQuotaSync.maybe(this);render();healthHandler.removeCallbacks(healthRefresh);healthHandler.postDelayed(healthRefresh,1500);}}
     @Override protected void onPause(){healthHandler.removeCallbacks(healthRefresh);super.onPause();}
     @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);state.putInt("period",period);state.putBoolean("settings",settings);state.putBoolean("activityPage",activityPage);}
     private boolean access(){
@@ -141,8 +141,8 @@ public final class MainActivity extends Activity {
             Fluid.add(quota,tile.view,12);
             tile.update(store.quota(p),quotaNow);
         }
-        Fluid.add(quota,button("Aggiorna quota",true,this::quotaHelp),16);
-        Fluid.add(quota,note("Apri Utilizzo e limiti in ChatGPT per leggere le percentuali reali. Il rinnovo può essere indicativo."),8);
+        Fluid.add(quota,button(!WebQuotaSync.enabled(this)||"LOGIN".equals(WebQuotaSync.state(this))?"Collega account":"Sincronizza ora",true,this::quotaHelp),16);
+        Fluid.add(quota,note(WebQuotaSync.label(this,false)+" · Il rinnovo può essere indicativo."),8);
         LinearLayout about=card();
         Fluid.add(about,title("Come funziona il consumo",18),0);
         Fluid.add(about,note("Le chat di testo Instant non consumano la quota condivisa. Modelli avanzati e attività più complesse possono consumarne quantità diverse."),6);
@@ -212,12 +212,10 @@ public final class MainActivity extends Activity {
         l.addView(note(label));Fluid.add(l,title(value,23),2);return l;
     }
     private void quotaHelp(){
-        new AlertDialog.Builder(this).setTitle("Aggiorna la quota")
-            .setMessage("1. In ChatGPT apri Impostazioni → Utilizzo e limiti.\n2. Attendi che il popup mostri le percentuali.\n\nPuoi poi tornare alla chat: MDO Usage ricorda l’ultima lettura.")
-            .setNegativeButton("Chiudi",null).setPositiveButton("Apri ChatGPT",(d,w)->{
-                Intent i=getPackageManager().getLaunchIntentForPackage(UsageService.CHAT);
-                if(i!=null)startActivity(i);else Toast.makeText(this,"App ChatGPT non installata",Toast.LENGTH_SHORT).show();
-            }).show();
+        if(!WebQuotaSync.enabled(this)||"LOGIN".equals(WebQuotaSync.state(this))){
+            startActivity(new Intent(this,WebQuotaActivity.class));return;
+        }
+        WebQuotaSync.request(this,true);render();
     }
     private void addManual(){
         Signals.Model[] models=Signals.Model.values();String[] labels=new String[models.length];
@@ -232,7 +230,12 @@ public final class MainActivity extends Activity {
         Fluid.add(controls,button(access()?"Gestisci accessibilità":"Consenti accessibilità",!access(),this::enable),10);
         switchRow(controls,"Monitoraggio automatico","enabled",true);
         switchRow(controls,"Popup dentro ChatGPT","overlay",true);
-        switchRow(controls,"Avvisi di possibile limite","notifications",true);
+        switchRow(controls,"Avvisi di quota e rinnovo","notifications",true);
+        Fluid.add(controls,note(WebQuotaSync.label(this,false)),8);
+        Fluid.add(controls,button("Collega / ricollega account",false,()->startActivity(new Intent(this,WebQuotaActivity.class))),8);
+        if(WebQuotaSync.enabled(this))Fluid.add(controls,button("Disconnetti sincronizzazione",false,()->new AlertDialog.Builder(this)
+            .setTitle("Disconnettere la sessione web?").setMessage("La sessione WebView locale verrà rimossa. Le chat nell’app ChatGPT non verranno toccate.")
+            .setNegativeButton("Annulla",null).setPositiveButton("Disconnetti",(d,w)->{WebQuotaSync.disconnect(this);render();}).show()),8);
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
             Fluid.add(controls,button("Consenti notifiche",false,()->requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},11)),8);
         Fluid.add(controls,button("Ripristina posizione popup",false,()->{store.prefs.edit().remove("overlay_x").remove("overlay_y").apply();Toast.makeText(this,"Posizione ripristinata al prossimo accesso a ChatGPT",Toast.LENGTH_SHORT).show();}),8);
@@ -242,8 +245,8 @@ public final class MainActivity extends Activity {
         }),8);
         LinearLayout privacy=card();
         Fluid.add(privacy,title("Privacy e precisione",20),0);
-        Fluid.add(privacy,note("Il servizio rileva i controlli accessibili, la presenza o lo svuotamento del campo di scrittura e possibili avvisi di ChatGPT. Non conserva il testo digitato. Le altre app vengono considerate soltanto per nascondere il popup. Nessun messaggio, testo degli avvisi, screenshot o credenziale viene salvato. Nessun accesso a Internet; restano solo conteggi, categorie, percentuali e orari letti da Utilizzo."),8);
-        Fluid.add(privacy,note("L’accessibilità può non esporre tutti gli invii e i modelli. Un invio rilevato non equivale necessariamente a una richiesta addebitata. I limiti osservati sono indicativi, e la quota è visibile solo quando letta dalla schermata Utilizzo e limiti; non è sincronizzata in tempo reale."),10);
+        Fluid.add(privacy,note("Il servizio rileva i controlli accessibili, la presenza o lo svuotamento del campo di scrittura e possibili avvisi di ChatGPT. Non conserva il testo digitato. Le altre app vengono considerate soltanto per nascondere il popup. Nessun messaggio, testo degli avvisi, screenshot o credenziale viene salvato. Internet è usato solo per la sincronizzazione web facoltativa, dopo collegamento esplicito. La sessione WebView rimane sul dispositivo; MDO non legge o esporta le credenziali."),8);
+        Fluid.add(privacy,note("L’accessibilità può non esporre tutti gli invii e i modelli. Un invio rilevato non equivale necessariamente a una richiesta addebitata. I limiti osservati sono indicativi, e la quota viene letta dalla pagina ufficiale quando la sessione web è collegata, oppure dalla schermata Utilizzo e limiti. L’aggiornamento periodico è sperimentale e Android può ritardarlo."),10);
         Fluid.add(privacy,button("Copia diagnostica",false,()->{
             android.content.ClipboardManager cm=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
             cm.setPrimaryClip(ClipData.newPlainText("MDO Usage diagnostica",Diagnostics.report(access(),store.prefs.getBoolean("enabled",true),store.prefs.getBoolean("overlay",true))));

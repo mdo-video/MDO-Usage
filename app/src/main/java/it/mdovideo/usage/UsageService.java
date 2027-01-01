@@ -40,7 +40,7 @@ public final class UsageService extends AccessibilityService {
         @Override public void run(){
             if(!serviceAlive)return;
             Diagnostics.beat();
-            try{safeScan();}finally{if(serviceAlive)handler.postDelayed(this,active?650:1100);}
+            try{safeScan();try{WebQuotaSync.maybe(UsageService.this);QuotaAlerts.check(UsageService.this);}catch(RuntimeException e){Diagnostics.failure("sync",e);}}finally{if(serviceAlive)handler.postDelayed(this,active?650:1100);}
         }
     };
     @Override protected void onServiceConnected(){
@@ -71,6 +71,7 @@ public final class UsageService extends AccessibilityService {
         }catch(RuntimeException e){Diagnostics.failure("configurazione",e);}
         handler.removeCallbacks(tick);
         handler.post(tick);
+        WebQuotaSync.schedule(this);
     }
     @Override public void onAccessibilityEvent(AccessibilityEvent e){
         try{handleEvent(e);}catch(RuntimeException ex){Diagnostics.failure("evento",ex);if(serviceAlive)queueScan();}
@@ -410,6 +411,7 @@ public final class UsageService extends AccessibilityService {
     private void rebuildOverlay(){
         if(overlay==null)return;
         overlay.removeAllViews();
+        int pad=Fluid.dp(this,expanded?13:8);overlay.setPadding(pad,Fluid.dp(this,expanded?11:5),pad,Fluid.dp(this,expanded?11:5));
         compact=null;compactLayoutLogged=false;
         if(expanded){
             LinearLayout header=Fluid.col(this);
@@ -477,7 +479,7 @@ public final class UsageService extends AccessibilityService {
             scroller.setFillViewport(false);scroller.addView(body,new ScrollView.LayoutParams(-1,-2));
             overlay.addView(scroller,new LinearLayout.LayoutParams(-1,-2));
             pos.width=Math.min(Fluid.dp(this,320),getResources().getDisplayMetrics().widthPixels-Fluid.dp(this,20));
-        }else pos.width=Math.min(Fluid.dp(this,244*Math.max(1f,getResources().getConfiguration().fontScale)),getResources().getDisplayMetrics().widthPixels-Fluid.dp(this,20));
+        }else pos.width=Math.min(Fluid.dp(this,186*Math.max(1f,getResources().getConfiguration().fontScale)),getResources().getDisplayMetrics().widthPixels-Fluid.dp(this,20));
         if(overlay.isAttachedToWindow()){
             try{wm.updateViewLayout(overlay,pos);}catch(RuntimeException ignored){}
         }
@@ -498,11 +500,11 @@ public final class UsageService extends AccessibilityService {
         TextView t=Fluid.text(this,label,15,QuotaUi.OVERLAY_INK,true);t.setGravity(Gravity.CENTER);t.setMinHeight(Fluid.dp(this,44));t.setOnClickListener(v->action.run());return t;
     }
     private void beginQuotaRefresh(){
-        long n=SystemClock.elapsedRealtime();
-        if(refreshUntil>n){refreshUntil=0;redraw();return;}
-        refreshUntil=n+150_000;confirmedUntil=0;
+        if(!WebQuotaSync.enabled(this)||"LOGIN".equals(WebQuotaSync.state(this))){
+            startActivity(new Intent(this,WebQuotaActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));return;
+        }
+        WebQuotaSync.request(this,true);
         expanded=false;rebuildOverlay();redraw();
-        Toast.makeText(this,"In ChatGPT: Impostazioni → Utilizzo e limiti",Toast.LENGTH_LONG).show();
     }
     private void redraw(){
         if(chip==null||overlay==null)return;
@@ -510,7 +512,7 @@ public final class UsageService extends AccessibilityService {
         UsageStore.Limit l=store.latestLimit();
         boolean warning=l!=null && l.active(now);
         UsageStore.Quota a=store.quota(QuotaPanel.Period.SHORT),b=store.quota(QuotaPanel.Period.WEEKLY);
-        boolean refreshing=refreshUntil>elapsed, justRead=confirmedUntil>elapsed;
+        boolean refreshing=WebQuotaSync.busy(), justRead=confirmedUntil>elapsed;
         if(compact!=null){
             compact.update(a,b,now,refreshing,justRead);
             if(warning&&!refreshing){compact.footer.setText("Possibile limite · tocca");compact.footer.setTextColor(QuotaUi.LOW);}
@@ -530,11 +532,9 @@ public final class UsageService extends AccessibilityService {
         }
         if(quotaShort!=null)quotaShort.update(a,now);
         if(quotaWeek!=null)quotaWeek.update(b,now);
-        if(refreshButton!=null)refreshButton.setText(refreshing?"Annulla aggiornamento":"Aggiorna quota  ↻");
+        if(refreshButton!=null)refreshButton.setText(!WebQuotaSync.enabled(this)||"LOGIN".equals(WebQuotaSync.state(this))?"Collega account":refreshing?"Sincronizzazione…":"Sincronizza ora  ↻");
         if(status!=null)status.setText(warning ? "Possibile limite rilevato"+(l.reset>now?" · "+Fluid.countdown(l.reset,now):"")
-            :refreshing?"Lascia aperta la schermata Utilizzo e limiti."
-            :a==null&&b==null?"Apri Utilizzo e limiti per leggere i valori reali."
-            :QuotaUi.freshness(a,b,now));
+            :WebQuotaSync.label(this,false)+" · "+QuotaUi.freshness(a,b,now));
     }
     private void hideOverlay(){
         if(overlay!=null){try{wm.removeViewImmediate(overlay);}catch(RuntimeException ignored){}}
