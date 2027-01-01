@@ -26,6 +26,32 @@ PY
 )
 adb shell input tap $COORDS
 sleep 5
+# A second control has no send/stop label; a composer clear plus adjacent tap
+# must register one additional request, and typing by itself must not register.
+coords_for() {
+  local name="$1"
+  adb shell uiautomator dump /sdcard/mdo-fixture.xml >/dev/null
+  adb pull /sdcard/mdo-fixture.xml /tmp/mdo-fixture.xml >/dev/null
+  python3 - "$name" <<'PYCOORD'
+import re,sys,xml.etree.ElementTree as ET
+root=ET.parse('/tmp/mdo-fixture.xml')
+for n in root.iter('node'):
+    if n.get('package')=='mdotest.usagefixture' and ((n.get('text') or '').strip()==sys.argv[1] or (n.get('content-desc') or '').strip()==sys.argv[1]):
+        a,b,c,d=map(int,re.findall(r'\d+',n.get('bounds')))
+        print((a+c)//2,(b+d)//2)
+        break
+else: raise SystemExit('Missing synthetic control: '+sys.argv[1])
+PYCOORD
+}
+COORDS=$(coords_for 'Synthetic composer')
+adb shell input tap $COORDS
+adb shell input text 'example'
+sleep 1
+adb shell input keyevent 4
+sleep 2
+COORDS=$(coords_for '→')
+adb shell input tap $COORDS
+sleep 4
 adb shell am start -W -n it.mdovideo.usage/.MainActivity
 sleep 2
 adb shell am force-stop it.mdovideo.usage
@@ -34,10 +60,11 @@ python3 - <<'PY'
 import sqlite3
 c=sqlite3.connect('/tmp/usage-test.db')
 rows=c.execute('SELECT model,method FROM requests').fetchall()
-assert len(rows)==1, rows
+assert len(rows)==2, rows
 assert rows[0][0]=='THINKING', rows
+assert rows[1][1]=='composer', rows
 assert c.execute('SELECT SUM(millis) FROM activity').fetchone()[0]>0
-print('Synthetic Android smoke: one send, Thinking, active time recorded.')
+print('Synthetic Android smoke: two sends, labelled and composer-correlated, active time recorded.')
 PY
 adb shell settings delete secure enabled_accessibility_services || true
 adb shell settings put secure accessibility_enabled 0 || true

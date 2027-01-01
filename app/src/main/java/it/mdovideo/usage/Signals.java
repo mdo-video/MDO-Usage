@@ -31,13 +31,13 @@ final class Signals {
     }
     static boolean send(CharSequence raw, String id) {
         String s = normalized(raw), i = normalized(id);
-        return s.matches("(send|send message|send prompt|submit prompt|invia|invia messaggio|invia il messaggio|invia richiesta)([.!])?")
-            || i.matches(".*(id/|:id/)(send_button|send_message_button|composer_send_button|send_prompt)$");
+        return s.matches("(send|send message|send prompt|submit prompt|submit message|send request|invia|invia messaggio|invia il messaggio|invia richiesta|invia la richiesta|invia prompt|invia domanda)([.!])?")
+            || i.matches(".*(id/|:id/)(send_button|send_message_button|composer_send_button|send_prompt|send|send_message|composer_send)$");
     }
     static boolean stop(CharSequence raw, String id) {
         String s = normalized(raw), i = normalized(id);
-        return s.matches("(stop generating|stop generation|stop response|stop responding|interrompi generazione|interrompi la generazione|interrompi risposta|interrompi la risposta|arresta generazione|stop)([.!])?")
-            || i.matches(".*(id/|:id/)(stop_button|stop_generation_button|composer_stop_button)$");
+        return s.matches("(stop generating|stop generation|stop response|stop responding|stop generating response|stop answer|cancel generation|interrompi|arresta|interrompi generazione|interrompi la generazione|interrompi risposta|interrompi la risposta|interrompi la risposta in corso|arresta generazione|stop)([.!])?")
+            || i.matches(".*(id/|:id/)(stop_button|stop_generation_button|composer_stop_button|stop_generation|stop_response|composer_stop)$");
     }
     private static final Pattern LIMIT = Pattern.compile("^(?:you(?:'|’)?ve (?:reached|hit) (?:your|the)|you (?:have reached|reached|hit) (?:your|the)|your (?:usage |message |rate )?limit (?:has been reached|is reached)|(?:you are|you're) out of (?:messages|requests)|hai (?:raggiunto|esaurito) (?:il|i|la|le)|(?:il )?limite (?:di utilizzo |di messaggi )?(?:e stato )?raggiunto|(?:le )?richieste (?:sono )?esaurite).*(?:limit|limite|messag|request|richiest|utilizzo).*");
     static boolean limit(CharSequence raw) {
@@ -70,21 +70,63 @@ final class Signals {
         return 0;
     }
 
-    /** Counts explicit send taps and a conservative send -> stop transition once. */
+    /** Correlate UI signals; an empty editor or a generic tap alone never counts. */
     static final class Detector {
-        private long lastTap = -100_000, lastSend = -100_000, lastCount = -100_000;
+        private static final long NEVER=-1_000_000L;
+        private long lastTap=NEVER,lastSend=NEVER,lastCount=NEVER;
+        private long candidateAt=NEVER,clearAt=NEVER,nonemptyAt=NEVER,idleAt=NEVER;
+        private int inputSize=-1;
         private boolean wasStop;
+        private boolean cycleCounted;
+        private boolean acceptFallback(long t){
+            if(cycleCounted || t-lastCount<1800)return false;
+            lastCount=t;cycleCounted=true;return true;
+        }
         boolean tap(long t) {
-            if (t-lastTap < 700 || (wasStop && t-lastCount < 2000)) return false;
-            lastTap=t; lastCount=t; return true;
+            if(t-lastTap<700 || (cycleCounted && t-lastCount<3000))return false;
+            lastTap=t;lastCount=t;cycleCounted=true;return true;
+        }
+        boolean candidate(long t){
+            // A geometry-only click must be paired with an editor clear, either order.
+            candidateAt=t;
+            if(t-clearAt<=2500)return acceptFallback(t);
+            return false;
+        }
+        boolean input(int size,long t){
+            if(size<0)return false;
+            boolean cleared=inputSize>0 && size==0;
+            if(size>0){
+                if(inputSize<=0){cycleCounted=false;candidateAt=NEVER;clearAt=NEVER;}
+                nonemptyAt=t;
+            }
+            inputSize=size;
+            if(cleared){
+                clearAt=t;
+                if(t-candidateAt<=4500)return acceptFallback(t);
+            }
+            return false;
         }
         boolean scan(boolean send, boolean stop, long t) {
-            boolean result = stop && !wasStop && t-lastSend <= 6000 && t-lastCount > 12000;
-            if (send && !stop) lastSend=t;
-            if (result) lastCount=t;
+            boolean result=false;
+            if(!stop){
+                if(wasStop){cycleCounted=false;candidateAt=NEVER;clearAt=NEVER;}
+                if(idleAt==NEVER)idleAt=t;
+                if(send)lastSend=t;
+            }else if(!wasStop){
+                // Recognized stop after stable foreground idle, a send control, or
+                // a recent cleared editor is a generation transition. Not on app entry.
+                boolean evidence=t-lastSend<=6000 || t-clearAt<=4500 || (idleAt!=NEVER && t-idleAt>=900);
+                if(evidence)result=acceptFallback(t);
+                idleAt=NEVER;
+            }
             wasStop=stop;
             return result;
         }
-        void resetWindow() { wasStop=false; lastSend=-100_000; }
+        boolean recentInput(long t){return inputSize>0||t-nonemptyAt<=4500||t-clearAt<=2500;}
+        boolean hasInput(){return inputSize>0;}
+        void resetWindow(){
+            wasStop=false;lastSend=NEVER;candidateAt=NEVER;clearAt=NEVER;
+            nonemptyAt=NEVER;idleAt=NEVER;inputSize=-1;cycleCounted=false;
+        }
     }
 }

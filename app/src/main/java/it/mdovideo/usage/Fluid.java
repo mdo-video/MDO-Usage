@@ -37,6 +37,7 @@ final class Fluid {
     }
     static String duration(long m){
         long total=m/60000;
+        if(total==0)return (m/1000)+" s";
         return total>=60?(total/60)+" h "+(total%60)+" min":total+" min";
     }
     static String countdown(long reset,long now){

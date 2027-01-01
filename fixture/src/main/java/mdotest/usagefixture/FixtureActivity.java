@@ -16,6 +16,16 @@ public class FixtureActivity extends Activity {
         Button send=new Button(this);send.setAllCaps(false);send.setText("Send message");
         send.setOnClickListener(v->{send.setText("Stop generating");new Handler(Looper.getMainLooper()).postDelayed(()->send.setText("Send message"),2500);});
         l.addView(send,new LinearLayout.LayoutParams(-1,120));
+        LinearLayout composer=new LinearLayout(this);
+        composer.setOrientation(LinearLayout.HORIZONTAL);
+        EditText field=new EditText(this);field.setSingleLine(true);field.setHint("Synthetic composer");field.setContentDescription("Synthetic composer");
+        composer.addView(field,new LinearLayout.LayoutParams(0,-2,1));
+        Button icon=new Button(this);icon.setAllCaps(false);icon.setText("→");
+        icon.setOnClickListener(v->field.setText(""));
+        composer.addView(icon,new LinearLayout.LayoutParams(120,120));
+        l.addView(composer,new LinearLayout.LayoutParams(-1,-2));
+        l.setFocusableInTouchMode(true);l.requestFocus();
+        getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         setContentView(l);
     }
 }

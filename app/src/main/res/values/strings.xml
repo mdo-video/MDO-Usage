@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">MDO Usage</string>
-    <string name="accessibility_description">Rileva i controlli di invio, il modello e gli eventuali avvisi di limite visibili in ChatGPT. I dati restano sul dispositivo: non salva messaggi, screenshot, credenziali o contenuti delle chat. Nessuna azione automatica viene eseguita in ChatGPT.</string>
+    <string name="accessibility_description">Rileva i controlli di invio, lo svuotamento del campo di scrittura (senza salvarne il contenuto), il modello e gli eventuali avvisi di limite visibili in ChatGPT. I dati restano sul dispositivo: non salva messaggi, screenshot, credenziali o contenuti delle chat. Nessuna azione automatica viene eseguita in ChatGPT.</string>
 </resources>

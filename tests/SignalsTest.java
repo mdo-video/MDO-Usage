@@ -30,6 +30,27 @@ public class SignalsTest {
         check(!d.scan(false,true,18100),"fallback once");
         d.resetWindow();
         check(!d.scan(false,true,40000),"opening existing generation");
+        Signals.Detector c=new Signals.Detector();
+        check(!c.input(5,1000),"typing is not sending");
+        check(!c.candidate(1100),"unlabelled tap alone");
+        check(c.input(0,1200),"unlabelled send and cleared editor");
+        check(!c.scan(false,true,1600),"generation dedup after editor clear");
+        c.scan(false,false,4000);
+        check(!c.input(8,6000),"another draft");
+        check(!c.input(0,6100),"deletion alone is not sending");
+        check(c.candidate(6200),"click callback after editor cleared");
+        check(!c.candidate(6300),"duplicate click");
+        Signals.Detector z=new Signals.Detector();
+        check(!z.scan(false,true,1000),"already generating on first scan");
+        z.resetWindow();
+        check(!z.scan(false,false,2000),"initial idle");
+        check(!z.scan(false,false,2700),"stable idle");
+        check(z.scan(false,true,3200),"start without labelled send");
+        check(!z.scan(false,true,4000),"persistent stop no repeat");
+        Signals.Detector m=new Signals.Detector();
+        check(!m.input(3,1000),"draft");
+        check(!m.input(0,2000),"keyboard deletion not counted");
+        check(!m.scan(false,false,2100),"idle still not sending");
         System.out.println("SignalsTest: OK");
     }
 }

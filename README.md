@@ -8,10 +8,11 @@ Monitor Android locale dell'utilizzo di ChatGPT, con overlay compatto MDO Fluid.
 4. Nelle impostazioni dell'app puoi disattivare monitoraggio, popup e avvisi. Puoi correggere un invio mancato o erroneo e cancellare lo storico.
 
 ## Precisione e privacy
-- Riconoscimento conservativo dei controlli accessibili di invio/stop e del modello visibile nella barra superiore. Un tap o transizione può non corrispondere a una richiesta effettivamente elaborata; Android può non esporre alcuni controlli. I modelli non riconoscibili sono classificati come incerti.
+- Riconoscimento dei controlli accessibili di invio/stop, della transizione di generazione e della correlazione fra tocco vicino al campo di scrittura e svuotamento; del campo viene usata esclusivamente la lunghezza, senza salvare il testo. Il modello è ricavato quando visibile nei controlli superiori. Un tap o transizione può non corrispondere a una richiesta effettivamente elaborata; Android può non esporre alcuni controlli. I modelli non riconoscibili sono classificati come incerti.
 - I possibili avvisi di limite sono segnali testuali euristici, non dati ufficiali. Un ripristino viene mostrato solo quando viene riconosciuto un orario futuro esplicito o una durata relativa. I conteggi osservati non costituiscono una quota.
 - Tempo in primo piano e invii osservati esclusivamente sul dispositivo. Utilizzo web, computer, altri dispositivi e costi variabili delle richieste non sono rilevabili.
 - Nessun permesso Internet, nessuna acquisizione dello schermo, nessuna registrazione dei messaggi o delle credenziali. Il servizio può ispezionare i controlli accessibili e possibili avvisi soltanto di ChatGPT; non salva stringhe ricevute, conserva esclusivamente categorie, orari e conteggi nel database privato Android. Backup Android disabilitato.
+- Diagnostica locale copiabile con soli contatori e tipi di segnali (nessun testo, schermata o credenziale).
 - Notifiche facoltative dei possibili limiti. Nessuna quota inventata né blocco delle richieste.
 
 ## Build

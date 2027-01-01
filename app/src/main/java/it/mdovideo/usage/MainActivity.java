@@ -175,8 +175,13 @@ public final class MainActivity extends Activity {
         }),8);
         LinearLayout privacy=card();
         Fluid.add(privacy,title("Privacy e precisione",20),0);
-        Fluid.add(privacy,note("Il servizio legge solo i controlli accessibili e possibili avvisi di ChatGPT. Le altre app vengono considerate soltanto per nascondere il popup. Nessun messaggio, testo degli avvisi, screenshot o credenziale viene salvato. Nessun accesso a Internet; restano solo conteggi, categorie e orari."),8);
+        Fluid.add(privacy,note("Il servizio rileva i controlli accessibili, la presenza o lo svuotamento del campo di scrittura e possibili avvisi di ChatGPT. Non conserva il testo digitato. Le altre app vengono considerate soltanto per nascondere il popup. Nessun messaggio, testo degli avvisi, screenshot o credenziale viene salvato. Nessun accesso a Internet; restano solo conteggi, categorie e orari."),8);
         Fluid.add(privacy,note("L’accessibilità può non esporre tutti gli invii e i modelli. Un invio rilevato non equivale necessariamente a una richiesta addebitata. I limiti osservati sono indicativi, e la quota residua ufficiale non è disponibile."),10);
+        Fluid.add(privacy,button("Copia diagnostica",false,()->{
+            android.content.ClipboardManager cm=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+            cm.setPrimaryClip(ClipData.newPlainText("MDO Usage diagnostica",Diagnostics.report()));
+            Toast.makeText(this,"Diagnostica copiata · nessun testo delle chat",Toast.LENGTH_LONG).show();
+        }),10);
         Fluid.add(privacy,button("Cancella storico",false,()->new AlertDialog.Builder(this).setTitle("Cancellare tutto lo storico locale?").setMessage("L’operazione è irreversibile. Le impostazioni rimarranno invariate.").setNegativeButton("Annulla",null).setPositiveButton("Cancella",(d,w)->{store.clear();render();}).show()),12);
         Fluid.add(content,note("MDO Fluid · Android · Nessun abbonamento"),16);
     }
