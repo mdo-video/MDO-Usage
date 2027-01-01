@@ -431,7 +431,8 @@ public final class UsageService extends AccessibilityService {
     private void rebuildOverlay(){
         if(overlay==null)return;
         overlay.removeAllViews();
-        int pad=Fluid.dp(this,expanded?13:5);overlay.setPadding(pad,Fluid.dp(this,expanded?11:3),pad,Fluid.dp(this,expanded?11:3));
+        overlay.setBackground(Fluid.bordered(this,0xFF17241F,expanded?0xFF729789:0xFF456157,expanded?20:9));
+        int pad=Fluid.dp(this,expanded?13:8);overlay.setPadding(pad,Fluid.dp(this,expanded?11:5),pad,Fluid.dp(this,expanded?11:5));
         compact=null;compactLayoutLogged=false;
         if(expanded){
             LinearLayout header=Fluid.col(this);
@@ -442,7 +443,7 @@ public final class UsageService extends AccessibilityService {
             compact=new QuotaUi.Compact(this);
             chip=compact.view;
         }
-        chip.setMinimumHeight(Fluid.dp(this,expanded?40:32));
+        chip.setMinimumHeight(Fluid.dp(this,expanded?40:0));
         chip.setContentDescription("MDO Usage, tocca per espandere. Trascina per spostare.");
         chip.setOnTouchListener(new View.OnTouchListener(){
             float x,y;int sx,sy;boolean moved;
@@ -499,7 +500,7 @@ public final class UsageService extends AccessibilityService {
             scroller.setFillViewport(false);scroller.addView(body,new ScrollView.LayoutParams(-1,-2));
             overlay.addView(scroller,new LinearLayout.LayoutParams(-1,-2));
             pos.width=Math.min(Fluid.dp(this,320),getResources().getDisplayMetrics().widthPixels-Fluid.dp(this,20));
-        }else pos.width=Math.min(Fluid.dp(this,154*Math.max(1f,getResources().getConfiguration().fontScale)),getResources().getDisplayMetrics().widthPixels-Fluid.dp(this,20));
+        }else pos.width=WindowManager.LayoutParams.WRAP_CONTENT;
         if(overlay.isAttachedToWindow()){
             try{wm.updateViewLayout(overlay,pos);}catch(RuntimeException ignored){}
         }

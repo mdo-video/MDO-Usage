@@ -59,7 +59,36 @@ adb shell am start -W -n mdotest.usagefixture/.QuotaFixtureActivity
 sleep 6
 # The debug-only marker comes from measured native TextViews, not a mockup.
 adb logcat -d -s MDOUsageLayout:I '*:S' | grep -q 'compact_layout_valid=true'
-echo 'Two-column popup: all text fits measured layout.'
+echo 'Two-row popup: measured text fits and baselines align.'
+# Capture just the native test overlay, never user content. The unique solid
+# background makes the crop independent of screen resolution and placement.
+capture_popup() {
+  adb exec-out screencap -p > /tmp/mdo-popup-screen.png
+  python3 - "$1" <<'PYSHOT'
+import sys, io, base64
+try:
+    from PIL import Image, ImageChops
+except ImportError:
+    print('Visual preview unavailable: Pillow not installed.')
+    raise SystemExit(0)
+im=Image.open('/tmp/mdo-popup-screen.png').convert('RGB')
+mask=ImageChops.difference(im,Image.new('RGB',im.size,(23,36,31))).convert('RGB')
+r,g,b=mask.split()
+match=ImageChops.lighter(ImageChops.lighter(r,g),b).point(lambda x:255 if x==0 else 0)
+bounds=match.getbbox()
+if not bounds:
+    print('No solid popup pixels visible in screenshot.')
+    raise SystemExit(0)
+x,y,X,Y=bounds
+crop=im.crop((max(0,x-3),max(0,y-3),min(im.width,X+3),min(im.height,Y+3)))
+if crop.width>im.width//2 or crop.height>im.height//4:
+    print('Popup crop not isolated.')
+    raise SystemExit(0)
+buf=io.BytesIO();crop.save(buf,format='PNG')
+print('MDO_PREVIEW_'+sys.argv[1]+'='+base64.b64encode(buf.getvalue()).decode())
+PYSHOT
+}
+capture_popup normal
 adb exec-out run-as it.mdovideo.usage cat shared_prefs/settings.xml > /tmp/usage-settings.xml
 python3 - <<'PYQUOTA'
 import xml.etree.ElementTree as ET
@@ -83,6 +112,7 @@ assert vals.get('quota_SHORT_left')=='74' and vals.get('quota_SHORT_drop')=='3',
 assert vals.get('quota_WEEKLY_left')=='64' and vals.get('quota_WEEKLY_drop')=='1', vals
 print('Observed percentage drops persisted; compact delta layout verified.')
 PYDELTA
+capture_popup delta
 adb shell am start -W -n it.mdovideo.usage/.MainActivity
 sleep 2
 adb shell settings delete secure enabled_accessibility_services
