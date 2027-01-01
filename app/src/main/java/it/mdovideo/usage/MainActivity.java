@@ -21,11 +21,20 @@ public final class MainActivity extends Activity {
     private boolean settings=false;
     private final Handler healthHandler=new Handler(Looper.getMainLooper());
     private String lastHealth="";
+    private final TextView[] quotaDetails=new TextView[2];
+    private final ProgressBar[] quotaBars=new ProgressBar[2];
     private String healthKey(){return access()+":"+store.prefs.getBoolean("enabled",true)+":"+Diagnostics.health();}
     private final Runnable healthRefresh=new Runnable(){
         public void run(){
             String h=healthKey();
             if(!h.equals(lastHealth)){render();}
+            else if(!settings){
+                long n=System.currentTimeMillis();
+                for(QuotaPanel.Period p:QuotaPanel.Period.values()){
+                    int i=p.ordinal();
+                    if(quotaDetails[i]!=null)QuotaUi.fill(quotaDetails[i],quotaBars[i],p,store.quota(p),n);
+                }
+            }
             healthHandler.postDelayed(this,1500);
         }
     };
@@ -61,6 +70,7 @@ public final class MainActivity extends Activity {
     }
     private void render(){
         lastHealth=healthKey();
+        java.util.Arrays.fill(quotaDetails,null);java.util.Arrays.fill(quotaBars,null);
         int y=scroll==null?0:scroll.getScrollY();
         getWindow().setStatusBarColor(Fluid.bg(this));getWindow().setNavigationBarColor(Fluid.bg(this));
         getWindow().getDecorView().setSystemUiVisibility(Fluid.dark(this)?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
@@ -124,8 +134,20 @@ public final class MainActivity extends Activity {
         Fluid.add(primary,grid2,12);
         Fluid.add(primary,note("Thinking "+s.thinking+" · Pro "+s.pro+" · Auto "+s.auto+" · Non identificati "+s.unknown),12);
         if(s.manual>0)Fluid.add(primary,note(s.manual+" invii aggiunti manualmente"),4);
+        LinearLayout quota=card();
+        Fluid.add(quota,title("Quota ChatGPT e Codex",20),0);
+        long quotaNow=System.currentTimeMillis();
+        for(QuotaPanel.Period p:QuotaPanel.Period.values()){
+            TextView detail=Fluid.text(this,"",15,Fluid.ink(this),true);
+            ProgressBar bar=QuotaUi.bar(this);
+            quotaDetails[p.ordinal()]=detail;quotaBars[p.ordinal()]=bar;
+            Fluid.add(quota,detail,12);Fluid.add(quota,bar,3);
+            QuotaUi.fill(detail,bar,p,store.quota(p),quotaNow);
+        }
+        Fluid.add(quota,note("Ultimi valori letti dalla schermata Utilizzo di ChatGPT. Non vengono ricalcolati dagli invii; dopo il rinnovo occorre aggiornarli."),10);
+        Fluid.add(quota,button("Aggiorna quota",true,this::quotaHelp),10);
         LinearLayout limit=card();
-        Fluid.add(limit,title("Limiti",20),0);
+        Fluid.add(limit,title("Avvisi sui limiti",20),0);
         UsageStore.Limit l=store.latestLimit();
         long now=System.currentTimeMillis();
         if(l==null){
@@ -138,7 +160,7 @@ public final class MainActivity extends Activity {
             int[] obs=store.observations(l.model);
             if(obs[0]>=2)Fluid.add(limit,note("Osservazioni storiche: "+obs[1]+"–"+obs[2]+" invii giornalieri locali ("+obs[0]+" avvisi). Non rappresentano la quota."),6);
         }
-        Fluid.add(limit,note("ChatGPT non espone qui il suo consumo interno. Il costo delle singole richieste e l'utilizzo su altri dispositivi non sono misurabili."),10);
+        Fluid.add(limit,note("Il conteggio degli invii non misura il consumo interno. Il costo delle singole richieste non è ricavabile da questi conteggi."),10);
         LinearLayout history=card();
         Fluid.add(history,title("Ultimi giorni",20),0);
         int n=period==30?14:7,max=1;
@@ -169,6 +191,14 @@ public final class MainActivity extends Activity {
         LinearLayout l=Fluid.col(this);l.setPadding(0,Fluid.dp(this,3),Fluid.dp(this,7),0);
         l.addView(note(label));Fluid.add(l,title(value,23),2);return l;
     }
+    private void quotaHelp(){
+        new AlertDialog.Builder(this).setTitle("Aggiorna la quota reale")
+            .setMessage("Apri ChatGPT → Impostazioni → Utilizzo e limiti. Rimani sulla schermata qualche secondo: MDO Usage proverà a leggere il residuo e il rinnovo dei limiti da 5 ore e settimanale. I dati rimangono sul telefono. Se Android non espone i valori, verrà indicato che non sono leggibili.")
+            .setNegativeButton("Chiudi",null).setPositiveButton("Apri ChatGPT",(d,w)->{
+                Intent i=getPackageManager().getLaunchIntentForPackage(UsageService.CHAT);
+                if(i!=null)startActivity(i);else Toast.makeText(this,"App ChatGPT non installata",Toast.LENGTH_SHORT).show();
+            }).show();
+    }
     private void addManual(){
         Signals.Model[] models=Signals.Model.values();String[] labels=new String[models.length];
         for(int i=0;i<models.length;i++)labels[i]=models[i].label;
@@ -192,8 +222,8 @@ public final class MainActivity extends Activity {
         }),8);
         LinearLayout privacy=card();
         Fluid.add(privacy,title("Privacy e precisione",20),0);
-        Fluid.add(privacy,note("Il servizio rileva i controlli accessibili, la presenza o lo svuotamento del campo di scrittura e possibili avvisi di ChatGPT. Non conserva il testo digitato. Le altre app vengono considerate soltanto per nascondere il popup. Nessun messaggio, testo degli avvisi, screenshot o credenziale viene salvato. Nessun accesso a Internet; restano solo conteggi, categorie e orari."),8);
-        Fluid.add(privacy,note("L’accessibilità può non esporre tutti gli invii e i modelli. Un invio rilevato non equivale necessariamente a una richiesta addebitata. I limiti osservati sono indicativi, e la quota residua ufficiale non è disponibile."),10);
+        Fluid.add(privacy,note("Il servizio rileva i controlli accessibili, la presenza o lo svuotamento del campo di scrittura e possibili avvisi di ChatGPT. Non conserva il testo digitato. Le altre app vengono considerate soltanto per nascondere il popup. Nessun messaggio, testo degli avvisi, screenshot o credenziale viene salvato. Nessun accesso a Internet; restano solo conteggi, categorie, percentuali e orari letti da Utilizzo."),8);
+        Fluid.add(privacy,note("L’accessibilità può non esporre tutti gli invii e i modelli. Un invio rilevato non equivale necessariamente a una richiesta addebitata. I limiti osservati sono indicativi, e la quota è visibile solo quando letta dalla schermata Utilizzo e limiti; non è sincronizzata in tempo reale."),10);
         Fluid.add(privacy,button("Copia diagnostica",false,()->{
             android.content.ClipboardManager cm=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
             cm.setPrimaryClip(ClipData.newPlainText("MDO Usage diagnostica",Diagnostics.report(access(),store.prefs.getBoolean("enabled",true),store.prefs.getBoolean("overlay",true))));

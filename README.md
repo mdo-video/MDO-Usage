@@ -14,6 +14,7 @@ Monitor Android locale dell'utilizzo di ChatGPT, con overlay compatto MDO Fluid.
 - Nessun permesso Internet, nessuna acquisizione dello schermo, nessuna registrazione dei messaggi o delle credenziali. Il servizio può ispezionare i controlli accessibili e possibili avvisi soltanto di ChatGPT; non salva stringhe ricevute, conserva esclusivamente categorie, orari e conteggi nel database privato Android. Backup Android disabilitato.
 - Diagnostica locale copiabile con soli contatori e tipi di segnali (nessun testo, schermata o credenziale).
 - Notifiche facoltative dei possibili limiti. Nessuna quota inventata né blocco delle richieste.
+- Aprendo ChatGPT → Impostazioni → Utilizzo e limiti, se i controlli accessibili lo permettono, MDO Usage legge i valori percentuali rimanenti e i tempi di rinnovo dei limiti da cinque ore e settimanale. Mostra l'ultimo valore letto, non un contatore in tempo reale. Le durate arrotondate come "Tra 4 h" e "Tra 7 gg" sono stime di rinnovo, non timestamp esatti. Non vengono estrapolate percentuali dai messaggi né impostato automaticamente il 100% dopo il rinnovo. I dati restano sul dispositivo.
 
 ## Build
 Android 8+ (API 26), JDK 17, Android SDK 35, Gradle 8.13. Compila solo il modulo app: `gradle :app:assembleRelease`.

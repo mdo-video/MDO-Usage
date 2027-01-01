@@ -52,18 +52,30 @@ sleep 2
 COORDS=$(coords_for '→')
 adb shell input tap $COORDS
 sleep 4
+# Verify that a real accessibility scan reads the synthetic Usage page.
+# uiautomator can temporarily suppress another accessibility service; do not
+# use its own dump to prove the live service heartbeat.
+adb shell am start -W -n mdotest.usagefixture/.QuotaFixtureActivity
+sleep 5
+adb exec-out run-as it.mdovideo.usage cat shared_prefs/settings.xml > /tmp/usage-settings.xml
+python3 - <<'PYQUOTA'
+import xml.etree.ElementTree as ET
+root=ET.parse('/tmp/usage-settings.xml')
+vals={e.attrib['name']:e.attrib.get('value') for e in root.getroot()}
+assert vals.get('quota_SHORT_left')=='77', vals
+assert vals.get('quota_WEEKLY_left')=='65', vals
+assert int(vals['quota_SHORT_reset'])>int(vals['quota_SHORT_seen'])
+assert int(vals['quota_WEEKLY_reset'])>int(vals['quota_WEEKLY_seen'])
+print('Synthetic quota page: both percentages and reset times persisted.')
+PYQUOTA
 adb shell am start -W -n it.mdovideo.usage/.MainActivity
-sleep 3
-adb shell uiautomator dump /sdcard/mdo-health.xml
-adb pull /sdcard/mdo-health.xml /tmp/mdo-health.xml
-grep -q 'Monitoraggio attivo' /tmp/mdo-health.xml
-echo 'Service heartbeat visible in dashboard.'
+sleep 2
 adb shell settings delete secure enabled_accessibility_services
 adb shell settings put secure accessibility_enabled 0
 sleep 3
 adb shell uiautomator dump /sdcard/mdo-health.xml
 adb pull /sdcard/mdo-health.xml /tmp/mdo-health.xml
-grep -q 'Accessibilità non autorizzata' /tmp/mdo-health.xml
+grep -q 'Accessibilità non autorizzata' /tmp/mdo-health.xml || { cat /tmp/mdo-health.xml; exit 1; }
 echo 'Disabled permission correctly reflected in dashboard.'
 adb shell am force-stop it.mdovideo.usage
 adb exec-out run-as it.mdovideo.usage cat databases/usage.db > /tmp/usage-test.db

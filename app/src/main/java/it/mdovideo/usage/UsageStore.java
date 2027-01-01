@@ -102,7 +102,39 @@ final class UsageStore extends SQLiteOpenHelper {
         }
         return new int[]{0,0,0};
     }
+    static final class Quota {
+        final QuotaPanel.Period period; final int left; final long reset,seen,precision;
+        Quota(QuotaPanel.Period p,int left,long reset,long seen,long precision){period=p;this.left=left;this.reset=reset;this.seen=seen;this.precision=precision;}
+        boolean expired(long now){return reset>0&&reset<=now;}
+        boolean hasPercent(long now){return left>=0&&!expired(now);}
+    }
+    private String quotaPrefix(QuotaPanel.Period p){return "quota_"+p.name()+"_";}
+    synchronized Quota quota(QuotaPanel.Period p){
+        String k=quotaPrefix(p);
+        long seen=prefs.getLong(k+"seen",0);
+        if(seen==0)return null;
+        return new Quota(p,prefs.getInt(k+"left",-1),prefs.getLong(k+"reset",0),seen,prefs.getLong(k+"precision",0));
+    }
+    synchronized void saveQuota(QuotaPanel.Reading r,long now){
+        String k=quotaPrefix(r.period);
+        Quota prev=quota(r.period);
+        // Keep only the values read together. Never pair a refreshed percent with
+        // a reset of an older window or fill in a missing percentage.
+        if(prev!=null&&r.left==prev.left&&r.precision==prev.precision&&((r.reset==0&&prev.reset==0)||(r.reset>0&&prev.reset>now&&Math.abs(r.reset-prev.reset)<Math.max(90_000,r.precision)))&&now-prev.seen<30_000)return;
+        long reset=r.reset;
+        if(prev!=null&&r.precision==prev.precision&&reset>0&&prev.reset>now&&Math.abs(reset-prev.reset)<Math.max(90_000,r.precision))reset=prev.reset;
+        prefs.edit().putInt(k+"left",r.left).putLong(k+"reset",reset).putLong(k+"seen",now).putLong(k+"precision",r.precision).apply();
+    }
+    synchronized void clearQuota(){
+        SharedPreferences.Editor e=prefs.edit();
+        for(QuotaPanel.Period p:QuotaPanel.Period.values()){
+            String k=quotaPrefix(p);
+            e.remove(k+"left").remove(k+"reset").remove(k+"seen").remove(k+"precision");
+        }
+        e.apply();
+    }
     synchronized void clear() {
+        clearQuota();
         SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
         try{db.delete("requests",null,null);db.delete("activity",null,null);db.delete("limits",null,null);db.setTransactionSuccessful();}
         finally{db.endTransaction();}

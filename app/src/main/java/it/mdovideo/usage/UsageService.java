@@ -20,6 +20,9 @@ public final class UsageService extends AccessibilityService {
     private WindowManager wm;
     private LinearLayout overlay;
     private TextView chip,sub,status;
+    private LinearLayout quotaCards;
+    private TextView quotaShort,quotaWeek;
+    private android.widget.ProgressBar barShort,barWeek;
     private WindowManager.LayoutParams pos;
     private boolean expanded,active,limitVisible;
     private boolean serviceAlive;
@@ -229,6 +232,14 @@ public final class UsageService extends AccessibilityService {
             lastBounds.set(bounds);
             Scan result=new Scan(bounds);
             walk(root,result,0);
+            // Settings > Usage is a distinct, composer-free screen. Only
+            // allowlisted semantic labels are used; no screenshots or automation.
+            long wall=System.currentTimeMillis();
+            java.util.List<QuotaPanel.Reading> readings=result.quotaHeader&&result.composer.isEmpty()
+                    ?QuotaPanel.parse(quotaLabels(root,bounds),false,bounds.top,bounds.height(),wall,ZoneId.systemDefault())
+                    :java.util.Collections.emptyList();
+            for(QuotaPanel.Reading reading:readings)store.saveQuota(reading,wall);
+            if(result.quotaHeader&&result.composer.isEmpty())Diagnostics.quota(readings.size());
             model=result.model; modelAt=now;
             Diagnostics.scan(!result.composer.isEmpty(),result.send,result.stop,result.nodes,result.visible,result.editors,result.controls,result.webViews,root.getChildCount());
             if(!result.composer.isEmpty()){
@@ -247,6 +258,7 @@ public final class UsageService extends AccessibilityService {
         final Rect bounds,composer=new Rect();
         int editorLength=-1;
         int nodes,visible,editors,controls,webViews;
+        boolean quotaHeader;
         boolean send,stop,limit;
         Signals.Model model=Signals.Model.UNKNOWN;
         long reset;
@@ -287,6 +299,12 @@ public final class UsageService extends AccessibilityService {
                     Rect r=new Rect();n.getBoundsInScreen(r);
                     boolean onScreen=!r.isEmpty()&&Rect.intersects(r,s.bounds);
                     if(n.isVisibleToUser())s.visible++;
+                    if(!s.quotaHeader&&onScreen&&n.isVisibleToUser()&&!n.isEditable()
+                            &&r.centerY()<=s.bounds.top+s.bounds.height()*.30f){
+                        CharSequence text=n.getText(),desc=n.getContentDescription();
+                        s.quotaHeader=(text!=null&&text.length()<40&&QuotaPanel.header(Signals.normalized(text)))
+                            ||(desc!=null&&desc.length()<40&&QuotaPanel.header(Signals.normalized(desc)));
+                    }
                     CharSequence cls=n.getClassName();
                     if(cls!=null&&cls.toString().contains("WebView"))s.webViews++;
                     boolean ed=editor(n);if(ed)s.editors++;
@@ -323,6 +341,28 @@ public final class UsageService extends AccessibilityService {
         }finally{
             while(!queue.isEmpty())queue.removeFirst().recycle();
         }
+    }
+    private java.util.ArrayList<QuotaPanel.Line> quotaLabels(AccessibilityNodeInfo root,Rect bounds){
+        java.util.ArrayList<QuotaPanel.Line> labels=new java.util.ArrayList<>();
+        java.util.ArrayDeque<AccessibilityNodeInfo> q=new java.util.ArrayDeque<>();
+        q.add(AccessibilityNodeInfo.obtain(root));int visited=0;
+        try{
+            while(!q.isEmpty()&&visited<400&&labels.size()<100){
+                AccessibilityNodeInfo n=q.removeFirst();visited++;
+                try{
+                    Rect r=new Rect();n.getBoundsInScreen(r);
+                    if(!n.isEditable()&&!n.isPassword()&&n.isVisibleToUser()&&!r.isEmpty()&&Rect.intersects(r,bounds)){
+                        String text=Signals.normalized(n.getText()),desc=Signals.normalized(n.getContentDescription());
+                        if(QuotaPanel.candidate(text))labels.add(new QuotaPanel.Line(text,r.centerX(),r.centerY()));
+                        if(!desc.equals(text)&&QuotaPanel.candidate(desc))labels.add(new QuotaPanel.Line(desc,r.centerX(),r.centerY()));
+                    }
+                    for(int i=0;i<n.getChildCount()&&visited+q.size()<400;i++){
+                        AccessibilityNodeInfo child=n.getChild(i);if(child!=null)q.addLast(child);
+                    }
+                }finally{n.recycle();}
+            }
+        }finally{while(!q.isEmpty())q.removeFirst().recycle();}
+        return labels;
     }
     private void deactivate(){
         active=false;limitVisible=false;previousTick=0;modelAt=0;model=Signals.Model.UNKNOWN;
@@ -385,8 +425,15 @@ public final class UsageService extends AccessibilityService {
         });
         chip.setOnClickListener(v->{expanded=!expanded;rebuildOverlay();redraw();});
         overlay.addView(chip,new LinearLayout.LayoutParams(-2,Fluid.dp(this,36)));
-        sub=null;status=null;
+        sub=null;status=null;quotaCards=null;quotaShort=null;quotaWeek=null;barShort=null;barWeek=null;
         if(expanded){
+            quotaCards=Fluid.col(this);
+            quotaShort=Fluid.text(this,"",13,0xFFF0FFF7,true);
+            quotaWeek=Fluid.text(this,"",13,0xFFF0FFF7,true);
+            barShort=QuotaUi.bar(this);barWeek=QuotaUi.bar(this);
+            Fluid.add(quotaCards,quotaShort,5);Fluid.add(quotaCards,barShort,3);
+            Fluid.add(quotaCards,quotaWeek,8);Fluid.add(quotaCards,barWeek,3);
+            Fluid.add(overlay,quotaCards,2);
             sub=Fluid.text(this,"",14,0xFFF0FFF7,false);
             status=Fluid.text(this,"",12,0xFFC0D6CA,false);
             Fluid.add(overlay,sub,5);Fluid.add(overlay,status,6);
@@ -396,7 +443,7 @@ public final class UsageService extends AccessibilityService {
             TextView hide=overlayButton("Riduci",()->{expanded=false;rebuildOverlay();redraw();});
             actions.addView(hide,new LinearLayout.LayoutParams(0,Fluid.dp(this,40),1));
             Fluid.add(overlay,actions,6);
-            pos.width=Math.min(Fluid.dp(this,285),getResources().getDisplayMetrics().widthPixels-Fluid.dp(this,24));
+            pos.width=Math.min(Fluid.dp(this,315),getResources().getDisplayMetrics().widthPixels-Fluid.dp(this,24));
         }else pos.width=WindowManager.LayoutParams.WRAP_CONTENT;
         if(overlay.isAttachedToWindow()){
             // When expanding near the left/bottom edge, keep the controls reachable.
@@ -413,14 +460,19 @@ public final class UsageService extends AccessibilityService {
         UsageStore.Stats s=store.stats(1);
         UsageStore.Limit l=store.latestLimit();
         long now=System.currentTimeMillis();boolean warning=l!=null && l.active(now);
-        chip.setText((warning?"◉  ":"●  ")+s.total()+" invii"+(expanded?"  ·  MDO Usage":""));
-        chip.setTextColor(warning?Fluid.AMBER:Fluid.GREEN);
-        if(sub!=null)sub.setText("Instant  "+s.instant+"   •   Avanzati  "+s.advanced()+"\nAuto / incerto  "+(s.auto+s.unknown)+"   •   "+Fluid.duration(s.millis)+"\nModello: "+model.label);
-        if(status!=null)status.setText(warning ? "Possibile limite rilevato\n"+(l.reset>now?"Ripristino: "+Fluid.countdown(l.reset,now):"Orario di ripristino non disponibile"):"Nessun avviso recente\nQuota ufficiale non disponibile");
+        UsageStore.Quota a=store.quota(QuotaPanel.Period.SHORT),b=store.quota(QuotaPanel.Period.WEEKLY);
+        UsageStore.Quota low=QuotaUi.lowest(a,b,now);
+        String compact=low==null?(a!=null||b!=null?"Quota da aggiornare":s.total()+" invii"):low.period.label+" · "+low.left+"% letto"+(low.reset>now?" · "+QuotaUi.compactCountdown(low,now):"");
+        chip.setText((warning?"◉  ":"●  ")+(expanded?"MDO Usage":compact));
+        chip.setTextColor(warning||(low!=null&&low.left<=20)?Fluid.AMBER:Fluid.GREEN);
+        if(quotaShort!=null)QuotaUi.fill(quotaShort,barShort,QuotaPanel.Period.SHORT,a,now);
+        if(quotaWeek!=null)QuotaUi.fill(quotaWeek,barWeek,QuotaPanel.Period.WEEKLY,b,now);
+        if(sub!=null)sub.setText(s.total()+" invii oggi · Instant "+s.instant+"   •   Avanzati  "+s.advanced()+"\nAuto / incerto  "+(s.auto+s.unknown)+"   •   "+Fluid.duration(s.millis)+"\nModello: "+model.label);
+        if(status!=null)status.setText(warning ? "Possibile limite rilevato\n"+(l.reset>now?"Ripristino: "+Fluid.countdown(l.reset,now):"Orario di ripristino non disponibile"):(a==null&&b==null?"Apri Impostazioni → Utilizzo e limiti per leggere la quota.":"Quota: ultimo dato letto da Utilizzo e limiti; non in tempo reale."));
     }
     private void hideOverlay(){
         if(overlay!=null){try{wm.removeViewImmediate(overlay);}catch(RuntimeException ignored){}}
-        overlay=null;chip=null;sub=null;status=null;expanded=false;Diagnostics.popup(false);
+        overlay=null;chip=null;sub=null;status=null;quotaCards=null;quotaShort=null;quotaWeek=null;barShort=null;barWeek=null;expanded=false;Diagnostics.popup(false);
     }
     @Override public void onInterrupt(){deactivate();}
     @Override public boolean onUnbind(Intent i){shutdown();return super.onUnbind(i);}

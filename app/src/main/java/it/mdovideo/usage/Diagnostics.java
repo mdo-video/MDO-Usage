@@ -23,6 +23,8 @@ final class Diagnostics {
     }
     private static long scans,editScans,sendScans,stopScans,clicks,candidates,edits,clears,recorded,rootMisses;
     private static boolean lastEdit,lastSend,lastStop;
+    private static long quotaReads,quotaScreenScans;
+    static synchronized void quota(int n){quotaScreenScans++;quotaReads+=n;}
     private static long allEvents,contentEvents,textEvents,clickEvents,windowEvents;
     private static int maxNodes,maxVisible,maxEditors,maxControls,maxWebViews,maxRootChildren;
     static synchronized void eventType(int type){
@@ -64,6 +66,7 @@ final class Diagnostics {
             +"; ultimo ciclo: "+(heartbeat==0?"mai":((SystemClock.elapsedRealtime()-heartbeat)/1000)+" s fa")
             +"\nStato: "+reason+"; popup visibile: "+overlay+"; errori: "+failures+"; ultimo errore: "+error
             +"\nScansioni ChatGPT: "+scans+"; campo rilevato: "+editScans+"; invia: "+sendScans+"; stop: "+stopScans
+            +"\nScansioni Utilizzo e limiti: "+quotaScreenScans+"; letture quote: "+quotaReads
             +"\nNodi max: "+maxNodes+"; visibili: "+maxVisible+"; figli radice: "+maxRootChildren+"; editor: "+maxEditors+"; controlli: "+maxControls+"; webview: "+maxWebViews
             +"\nEventi: "+allEvents+"; contenuto: "+contentEvents+"; digitazione: "+textEvents+"; clic: "+clickEvents+"; finestre: "+windowEvents
             +"\nTocchi: "+clicks+"; candidati: "+candidates+"; modifiche campo: "+edits+"; svuotamenti: "+clears

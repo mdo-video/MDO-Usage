@@ -30,8 +30,9 @@ jobs:
       - name: Test rilevamento
         run: |
           mkdir -p /tmp/usage-test
-          javac -d /tmp/usage-test app/src/main/java/it/mdovideo/usage/Signals.java tests/SignalsTest.java
+          javac -d /tmp/usage-test app/src/main/java/it/mdovideo/usage/Signals.java app/src/main/java/it/mdovideo/usage/QuotaPanel.java tests/SignalsTest.java tests/QuotaPanelTest.java
           java -cp /tmp/usage-test it.mdovideo.usage.SignalsTest
+          java -cp /tmp/usage-test it.mdovideo.usage.QuotaPanelTest
       - name: Build
         env:
           VERSION_CODE: ${{ github.run_number }}
