@@ -122,6 +122,51 @@ assert vals.get('quota_WEEKLY_left')=='64' and vals.get('quota_WEEKLY_drop')=='1
 print('Observed percentage drops persisted; compact delta layout verified.')
 PYDELTA
 capture_popup delta
+# Independently verify the real window's geometry by screen pixels.
+popup_bounds() { adb exec-out screencap | python3 tests/popup_bounds.py; }
+read -r ax ay bx by sw sh < <(popup_bounds)
+target_x=$((sw*28/100)); target_y=$((sh*72/100))
+adb shell input swipe $(((ax+bx)/2)) $(((ay+by)/2)) "$target_x" "$target_y" 550
+sleep 2
+read -r mx my nx ny sw sh < <(popup_bounds)
+python3 - "$mx" "$my" "$nx" "$ny" "$target_x" "$target_y" <<'PYDRAG'
+import sys
+x,y,X,Y,tx,ty=map(int,sys.argv[1:])
+assert abs((x+X)/2-tx)<45 and abs((y+Y)/2-ty)<45, (x,y,X,Y,tx,ty)
+print('Compact popup drag follows the finger to a new position.')
+PYDRAG
+adb shell input tap $(((mx+nx)/2)) $(((my+ny)/2))
+sleep 2
+read -r ex ey fx fy sw sh < <(popup_bounds)
+python3 - "$ex" "$ey" "$fx" "$fy" "$sw" "$sh" "$mx" "$nx" <<'PYCENTER'
+import sys
+x,y,X,Y,w,h,m,n=map(int,sys.argv[1:])
+assert X-x>n-m, (x,X,m,n)
+assert abs((x+X)/2-w/2)<w*.045 and abs((y+Y)/2-h/2)<h*.06, (x,y,X,Y,w,h)
+print('Expanded popup centered horizontally and vertically.')
+PYCENTER
+# Tap the actual expanded header to collapse without relying on private UI data.
+adb shell input tap $(((ex+fx)/2)) $((ey+sh/40))
+sleep 2
+read -r rx ry sx sy sw sh < <(popup_bounds)
+python3 - "$mx" "$my" "$nx" "$ny" "$rx" "$ry" "$sx" "$sy" <<'PYRESTORE'
+import sys
+a=list(map(int,sys.argv[1:]))
+assert max(abs(x-y) for x,y in zip(a[:4],a[4:]))<=3, a
+print('Collapse restores exactly the previously dragged position.')
+PYRESTORE
+# Switching apps removes the overlay; reopening restores the saved anchor.
+adb shell am start -W -n it.mdovideo.usage/.MainActivity
+sleep 2
+adb shell am start -W -n mdotest.usagefixture/.QuotaFixtureActivity --ei shortPercent 74 --ei weekPercent 64
+sleep 4
+read -r rx ry sx sy sw sh < <(popup_bounds)
+python3 - "$mx" "$my" "$nx" "$ny" "$rx" "$ry" "$sx" "$sy" <<'PYPERSIST'
+import sys
+a=list(map(int,sys.argv[1:]))
+assert max(abs(x-y) for x,y in zip(a[:4],a[4:]))<=3, a
+print('Dragged position persists after leaving and reopening the target app.')
+PYPERSIST
 adb shell am start -W -n it.mdovideo.usage/.MainActivity
 sleep 2
 adb shell settings delete secure enabled_accessibility_services

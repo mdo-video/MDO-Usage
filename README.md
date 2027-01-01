@@ -4,7 +4,7 @@ Monitor Android locale dell'utilizzo di ChatGPT, con overlay compatto MDO Fluid.
 ## Attivazione
 1. Installa MDO Usage.
 2. Apri **MDO Usage → Attiva monitoraggio** e abilita l'accessibilità nelle impostazioni Android. Su alcuni telefoni Android può richiedere prima di consentire le impostazioni con restrizioni nella schermata informazioni dell'app; scegliere consapevolmente, solo per MDO Usage.
-3. Torna in ChatGPT. Il popup mostra gli invii rilevati oggi; toccalo per espandere (oppure trascinalo). Uscendo da ChatGPT viene nascosto. Il servizio non esegue azioni per conto dell'utente.
+3. Torna in ChatGPT. Il popup mostra gli invii rilevati oggi; trascinalo per posizionarlo dove preferisci; toccalo per aprire il pannello al centro. Un nuovo tocco sull’intestazione o Riduci ripristina la posizione del popup compatto, conservata anche dopo la riapertura di ChatGPT. Uscendo da ChatGPT viene nascosto. Il servizio non esegue azioni per conto dell'utente.
 4. Nelle impostazioni dell'app puoi disattivare monitoraggio, popup e avvisi. Puoi correggere un invio mancato o erroneo e cancellare lo storico.
 
 ## Precisione e privacy

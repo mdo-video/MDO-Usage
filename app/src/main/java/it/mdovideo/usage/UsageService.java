@@ -27,6 +27,10 @@ public final class UsageService extends AccessibilityService {
     private long refreshUntil,confirmedUntil;
     private WindowManager.LayoutParams pos;
     private boolean expanded,active,limitVisible;
+    // The compact anchor is independent of the expanded window position.
+    // X is the distance from the right edge, as in previous versions.
+    private int compactX,compactY;
+    private boolean draggingCompact;
     private boolean serviceAlive;
     private long previousTick, modelAt, lastScan;
     private final Rect lastComposer=new Rect(), lastBounds=new Rect();
@@ -421,9 +425,12 @@ public final class UsageService extends AccessibilityService {
         pos=new WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT,WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,PixelFormat.TRANSLUCENT);
-        pos.gravity=Gravity.TOP|Gravity.RIGHT;
-        pos.x=store.prefs.getInt("overlay_x",Fluid.dp(this,10));
-        pos.y=store.prefs.getInt("overlay_y",Fluid.dp(this,68));
+        compactX=store.prefs.getInt("overlay_x",Fluid.dp(this,10));
+        compactY=store.prefs.getInt("overlay_y",Fluid.dp(this,68));
+        draggingCompact=false;
+        overlay.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+            if(r-l!=or-ol||b-t!=ob-ot)clampPopupAfterLayout();
+        });
         rebuildOverlay();
         try{wm.addView(overlay,pos);Diagnostics.popup(true);redraw();}
         catch(RuntimeException e){Diagnostics.failure("popup",e);Diagnostics.popup(false);overlay=null;chip=null;compact=null;status=null;refreshButton=null;quotaShort=null;quotaWeek=null;}
@@ -444,30 +451,37 @@ public final class UsageService extends AccessibilityService {
             chip=compact.view;
         }
         chip.setMinimumHeight(Fluid.dp(this,expanded?40:0));
-        chip.setContentDescription("MDO Usage, tocca per espandere. Trascina per spostare.");
+        final boolean panelExpanded=expanded;
+        chip.setContentDescription(panelExpanded?"MDO Usage, tocca per ridurre.":"MDO Usage, tocca per espandere. Trascina per spostare.");
         chip.setOnTouchListener(new View.OnTouchListener(){
             float x,y;int sx,sy;boolean moved;
             @Override public boolean onTouch(View v,MotionEvent e){
                 switch(e.getActionMasked()){
-                    case MotionEvent.ACTION_DOWN:x=e.getRawX();y=e.getRawY();sx=pos.x;sy=pos.y;moved=false;return true;
+                    case MotionEvent.ACTION_DOWN:
+                        x=e.getRawX();y=e.getRawY();sx=pos.x;sy=pos.y;moved=false;
+                        draggingCompact=!panelExpanded;return true;
                     case MotionEvent.ACTION_MOVE:
                         float dx=e.getRawX()-x,dy=e.getRawY()-y;
                         if(Math.abs(dx)+Math.abs(dy)>Fluid.dp(UsageService.this,7))moved=true;
-                        if(moved){
-                            pos.x=Math.max(0,Math.min(getResources().getDisplayMetrics().widthPixels-overlay.getWidth(),sx-(int)dx));
-                            pos.y=Math.max(0,Math.min(getResources().getDisplayMetrics().heightPixels-overlay.getHeight()-Fluid.dp(UsageService.this,32),sy+(int)dy));
-                            try{wm.updateViewLayout(overlay,pos);}catch(RuntimeException ignored){}
+                        if(moved&&!panelExpanded&&overlay!=null&&!expanded){
+                            Rect frame=popupFrame();
+                            compactX=clamp(sx-Math.round(dx),frame.width()-overlay.getWidth());
+                            compactY=clamp(sy+Math.round(dy),frame.height()-overlay.getHeight());
+                            placeCompact(false);
                         }return true;
                     case MotionEvent.ACTION_UP:
-                        if(moved)store.prefs.edit().putInt("overlay_x",pos.x).putInt("overlay_y",pos.y).apply();
-                        else v.performClick();
+                        draggingCompact=false;
+                        if(moved&&!panelExpanded)saveCompactPosition();
+                        else if(!moved)v.performClick();
                         return true;
-                    case MotionEvent.ACTION_CANCEL:return true;
+                    case MotionEvent.ACTION_CANCEL:
+                        draggingCompact=false;
+                        if(moved&&!panelExpanded)saveCompactPosition();
+                        return true;
                 }return true;
             }
         });
-        chip.setOnClickListener(v->{expanded=!expanded;rebuildOverlay();redraw();});
-        chip.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(r-l!=or-ol||b-t!=ob-ot)clampPopupAfterLayout();});
+        chip.setOnClickListener(v->setExpanded(!panelExpanded));
         overlay.addView(chip,new LinearLayout.LayoutParams(-1,-2));
         status=null;refreshButton=null;quotaShort=null;quotaWeek=null;
         if(expanded){
@@ -486,12 +500,12 @@ public final class UsageService extends AccessibilityService {
             LinearLayout actions=Fluid.row(this);
             TextView dash=overlayButton("Apri app",()->startActivity(new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
             actions.addView(dash,new LinearLayout.LayoutParams(0,Fluid.dp(this,40),1));
-            TextView hide=overlayButton("Riduci",()->{expanded=false;rebuildOverlay();redraw();});
+            TextView hide=overlayButton("Riduci",()->setExpanded(false));
             actions.addView(hide,new LinearLayout.LayoutParams(0,Fluid.dp(this,40),1));
             Fluid.add(body,actions,3);
             // Cap the scroll body to the available display rather than hiding
             // controls when Android uses a larger font or landscape layout.
-            int available=Math.max(Fluid.dp(this,100),getResources().getDisplayMetrics().heightPixels-Fluid.dp(this,148));
+            int available=Math.max(Fluid.dp(this,100),popupFrame().height()-Fluid.dp(this,148));
             ScrollView scroller=new ScrollView(this){
                 @Override protected void onMeasure(int w,int h){
                     super.onMeasure(w,View.MeasureSpec.makeMeasureSpec(available,View.MeasureSpec.AT_MOST));
@@ -499,23 +513,73 @@ public final class UsageService extends AccessibilityService {
             };
             scroller.setFillViewport(false);scroller.addView(body,new ScrollView.LayoutParams(-1,-2));
             overlay.addView(scroller,new LinearLayout.LayoutParams(-1,-2));
-            pos.width=Math.min(Fluid.dp(this,320),getResources().getDisplayMetrics().widthPixels-Fluid.dp(this,20));
-        }else pos.width=WindowManager.LayoutParams.WRAP_CONTENT;
+            pos.width=Math.max(1,Math.min(Fluid.dp(this,320),popupFrame().width()-Fluid.dp(this,20)));
+            // WindowManager centers the measured panel within the available frame.
+            pos.gravity=Gravity.CENTER;
+            pos.x=0;pos.y=0;
+        }else{
+            pos.width=WindowManager.LayoutParams.WRAP_CONTENT;
+            pos.gravity=Gravity.TOP|Gravity.RIGHT;
+            pos.x=compactX;pos.y=compactY;
+        }
         if(overlay.isAttachedToWindow()){
             try{wm.updateViewLayout(overlay,pos);}catch(RuntimeException ignored){}
         }
         clampPopupAfterLayout();
     }
+    private void setExpanded(boolean value){
+        if(overlay==null||expanded==value)return;
+        draggingCompact=false;
+        expanded=value;
+        rebuildOverlay();
+        redraw();
+    }
+    private void saveCompactPosition(){
+        store.prefs.edit().putInt("overlay_x",compactX).putInt("overlay_y",compactY).apply();
+    }
+    private static int clamp(int value,int max){return Math.max(0,Math.min(value,Math.max(0,max)));}
+    /** Use the available display frame, not hardcoded status/navigation bar heights. */
+    private Rect popupFrame(){
+        Rect frame=new Rect();
+        if(overlay!=null&&overlay.isAttachedToWindow()){
+            overlay.getWindowVisibleDisplayFrame(frame);
+            if(frame.width()>0&&frame.height()>0)return frame;
+        }
+        if(Build.VERSION.SDK_INT>=30){
+            WindowMetrics metrics=wm.getCurrentWindowMetrics();
+            frame.set(metrics.getBounds());
+            android.graphics.Insets insets=metrics.getWindowInsets().getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+            frame.inset(insets.left,insets.top,insets.right,insets.bottom);
+            if(frame.width()>0&&frame.height()>0)return frame;
+        }
+        android.util.DisplayMetrics metrics=getResources().getDisplayMetrics();
+        return new Rect(0,0,metrics.widthPixels,metrics.heightPixels);
+    }
+    private void placeCompact(boolean afterLayout){
+        if(overlay==null||expanded||pos==null)return;
+        Rect frame=popupFrame();
+        int x=afterLayout?clamp(compactX,frame.width()-overlay.getWidth()):compactX;
+        int y=afterLayout?clamp(compactY,frame.height()-overlay.getHeight()):compactY;
+        if(pos.gravity!= (Gravity.TOP|Gravity.RIGHT)||x!=pos.x||y!=pos.y){
+            pos.gravity=Gravity.TOP|Gravity.RIGHT;
+            pos.x=x;pos.y=y;
+            if(overlay.isAttachedToWindow())try{wm.updateViewLayout(overlay,pos);}catch(RuntimeException ignored){}
+        }
+    }
     private void clampPopupAfterLayout(){
         LinearLayout current=overlay;
         if(current==null)return;
         current.post(()->{
-            if(overlay!=current||!current.isAttachedToWindow())return;
-            int maxX=Math.max(0,getResources().getDisplayMetrics().widthPixels-current.getWidth());
-            int maxY=Math.max(0,getResources().getDisplayMetrics().heightPixels-current.getHeight()-Fluid.dp(this,32));
-            int x=Math.max(0,Math.min(pos.x,maxX)),y=Math.max(0,Math.min(pos.y,maxY));
-            if(x!=pos.x||y!=pos.y){pos.x=x;pos.y=y;try{wm.updateViewLayout(current,pos);}catch(RuntimeException ignored){}}
+            if(overlay!=current||!current.isAttachedToWindow()||draggingCompact||expanded)return;
+            // Do not overwrite the saved anchor if a temporary size/inset change
+            // requires clamping. The original spot returns when it fits again.
+            placeCompact(true);
         });
+    }
+    @Override public void onConfigurationChanged(android.content.res.Configuration config){
+        super.onConfigurationChanged(config);
+        if(overlay!=null){draggingCompact=false;rebuildOverlay();redraw();}
     }
     private TextView overlayButton(String label,Runnable action){
         TextView t=Fluid.text(this,label,15,QuotaUi.OVERLAY_INK,true);t.setGravity(Gravity.CENTER);t.setMinHeight(Fluid.dp(this,44));t.setOnClickListener(v->action.run());return t;
@@ -525,7 +589,7 @@ public final class UsageService extends AccessibilityService {
             startActivity(new Intent(this,WebQuotaActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));return;
         }
         WebQuotaSync.request(this,true);
-        expanded=false;rebuildOverlay();redraw();
+        setExpanded(false);
     }
     private void redraw(){
         if(chip==null||overlay==null)return;
@@ -568,7 +632,7 @@ public final class UsageService extends AccessibilityService {
     }
     private void hideOverlay(){
         if(overlay!=null){try{wm.removeViewImmediate(overlay);}catch(RuntimeException ignored){}}
-        overlay=null;chip=null;compact=null;status=null;refreshButton=null;quotaShort=null;quotaWeek=null;expanded=false;Diagnostics.popup(false);
+        overlay=null;chip=null;compact=null;status=null;refreshButton=null;quotaShort=null;quotaWeek=null;expanded=false;draggingCompact=false;Diagnostics.popup(false);
     }
     @Override public void onInterrupt(){deactivate();}
     @Override public boolean onUnbind(Intent i){shutdown();return super.onUnbind(i);}
