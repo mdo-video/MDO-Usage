@@ -56,7 +56,10 @@ sleep 4
 # uiautomator can temporarily suppress another accessibility service; do not
 # use its own dump to prove the live service heartbeat.
 adb shell am start -W -n mdotest.usagefixture/.QuotaFixtureActivity
-sleep 5
+sleep 6
+# The debug-only marker comes from measured native TextViews, not a mockup.
+adb logcat -d -s MDOUsageLayout:I '*:S' | grep -q 'compact_layout_valid=true'
+echo 'Two-column popup: all text fits measured layout.'
 adb exec-out run-as it.mdovideo.usage cat shared_prefs/settings.xml > /tmp/usage-settings.xml
 python3 - <<'PYQUOTA'
 import xml.etree.ElementTree as ET

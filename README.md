@@ -32,3 +32,6 @@ La schermata Utilizzo distingue il permesso Android concesso dal servizio effett
 
 ### Interfaccia quota-first
 La scheda Quota e il popup mostrano prima le percentuali rimanenti da 5 ore e settimanale, le barre di disponibilità e il rinnovo. La scheda Attività contiene invece i soli invii osservati su questo dispositivo. Il popup non sostituisce percentuali sconosciute con invii. Aggiorna quota mostra una guida compatta dentro ChatGPT; quando legge entrambe le quote conferma l’aggiornamento. I valori sono istantanee: dopo 15 minuti o dopo un nuovo invio potenzialmente a consumo vengono evidenziati come da aggiornare (senza cambiare arbitrariamente i numeri).
+
+### Leggibilità popup
+Il popup compatto mostra due colonne fisse (5 ore e 7 giorni) con percentuali grandi, un rinnovo per ciascuna e lo stato di aggiornamento a parte. Sfondo opaco, contrasto più elevato e caratteri ingranditi anche nella vista estesa; il pannello espanso è scorrevole nelle configurazioni con poco spazio.

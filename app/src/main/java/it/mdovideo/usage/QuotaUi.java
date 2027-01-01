@@ -61,22 +61,80 @@ final class QuotaUi {
         long oldest=Math.min(a.seen,b.seen);
         return (stale(a,now)||stale(b,now)?"Da aggiornare · ":"Letta ")+age(oldest,now);
     }
-    static String compactTop(UsageStore.Quota a,UsageStore.Quota b,long now){
-        if(!known(a,now)&&!known(b,now))return a==null&&b==null?"Quota da leggere":"Quota da aggiornare";
-        return "Residuo  5h "+percent(a,now)+"  ·  7g "+percent(b,now);
+    static final int OVERLAY_INK=0xFFF7FFFB, OVERLAY_MUTED=0xFFDBE8E2;
+    static String smallTimer(UsageStore.Quota q,long now){
+        if(q==null||q.reset==0)return "—";
+        if(q.expired(now))return "da verificare";
+        return compactCountdown(q,now);
     }
-    static String compactBottom(UsageStore.Quota a,UsageStore.Quota b,long now){
-        if(!known(a,now)&&!known(b,now))return "Tocca per aggiornare";
-        UsageStore.Quota r=nextReset(a,b,now);
-        String fresh=known(a,now)&&known(b,now)&&!stale(a,now)&&!stale(b,now)
-            ?"Letta "+age(Math.min(a.seen,b.seen),now):"Da aggiornare";
-        if(r==null)return fresh;
-        // Freshness comes first even if the second line must be ellipsized.
-        return fresh+" · rinnovo "+compactCountdown(r,now);
+    static String shortStatus(UsageStore.Quota a,UsageStore.Quota b,long now){
+        if(a==null&&b==null)return "Tocca per leggere la quota";
+        if(!known(a,now)||!known(b,now)||stale(a,now)||stale(b,now))return "Da aggiornare · tocca";
+        return "Letta "+age(Math.min(a.seen,b.seen),now);
+    }
+    /** Two large, independent values, rather than a long clipped sentence. */
+    static final class Compact {
+        final LinearLayout view,columns;
+        final TextView title,footer;
+        final TextView shortLabel,weekLabel,shortValue,weekValue,shortTimer,weekTimer;
+        Compact(Context c){
+            view=Fluid.col(c);
+            title=Fluid.text(c,"QUOTA RIMANENTE",12,OVERLAY_MUTED,true);
+            Fluid.add(view,title,0);
+            columns=Fluid.row(c);columns.setGravity(Gravity.TOP);
+            LinearLayout a=Fluid.col(c),b=Fluid.col(c);
+            shortLabel=Fluid.text(c,"5 ore",14,OVERLAY_INK,true);
+            weekLabel=Fluid.text(c,"7 giorni",14,OVERLAY_INK,true);
+            shortValue=Fluid.text(c,"—",29,OVERLAY_INK,true);
+            weekValue=Fluid.text(c,"—",29,OVERLAY_INK,true);
+            for(TextView t:new TextView[]{shortValue,weekValue}){
+                t.setSingleLine(true);t.setAutoSizeTextTypeUniformWithConfiguration(18,29,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+                t.setIncludeFontPadding(false);
+                // Fix the height so auto-size adjusts to a narrow screen without wrapping.
+                t.setGravity(Gravity.CENTER_VERTICAL|Gravity.LEFT);
+            }
+            shortTimer=Fluid.text(c,"",13,OVERLAY_MUTED,false);
+            weekTimer=Fluid.text(c,"",13,OVERLAY_MUTED,false);
+            for(TextView t:new TextView[]{shortLabel,weekLabel,shortTimer,weekTimer})t.setIncludeFontPadding(false);
+            Fluid.add(a,shortLabel,0);
+            int valueHeight=Fluid.dp(c,40*Math.max(1f,Math.min(1.8f,c.getResources().getConfiguration().fontScale)));
+            a.addView(shortValue,new LinearLayout.LayoutParams(-1,valueHeight));
+            Fluid.add(a,shortTimer,0);
+            Fluid.add(b,weekLabel,0);
+            b.addView(weekValue,new LinearLayout.LayoutParams(-1,valueHeight));
+            Fluid.add(b,weekTimer,0);
+            columns.addView(a,new LinearLayout.LayoutParams(0,-2,1));
+            View divider=new View(c);divider.setBackgroundColor(0xFF4B5F56);
+            LinearLayout.LayoutParams d=new LinearLayout.LayoutParams(Fluid.dp(c,1),-1);
+            d.leftMargin=Fluid.dp(c,10);d.rightMargin=Fluid.dp(c,10);columns.addView(divider,d);
+            columns.addView(b,new LinearLayout.LayoutParams(0,-2,1));
+            Fluid.add(view,columns,8);
+            footer=Fluid.text(c,"",12,OVERLAY_MUTED,true);
+            Fluid.add(view,footer,8);
+        }
+        void update(UsageStore.Quota a,UsageStore.Quota b,long now,boolean refreshing,boolean confirmed){
+            Context c=view.getContext();
+            set(title,"QUOTA RIMANENTE");
+            set(shortValue,percent(a,now));set(weekValue,percent(b,now));
+            shortValue.setTextColor(valueColor(c,a,now,true));weekValue.setTextColor(valueColor(c,b,now,true));
+            set(shortTimer,"Rinnovo "+smallTimer(a,now));set(weekTimer,"Rinnovo "+smallTimer(b,now));
+            set(footer,refreshing?"Apri Utilizzo e limiti":confirmed?"✓ Quota aggiornata":shortStatus(a,b,now));
+            footer.setTextColor(refreshing||stale(a,now)||stale(b,now)?LOW:OVERLAY_MUTED);
+        }
+        private void set(TextView view,String text){if(!android.text.TextUtils.equals(view.getText(),text))view.setText(text);}
+        boolean layoutValid(){
+            if(!view.isShown()||view.getWidth()==0)return false;
+            for(TextView t:new TextView[]{title,shortLabel,weekLabel,shortValue,weekValue,shortTimer,weekTimer,footer}){
+                android.text.Layout l=t.getLayout();
+                if(l==null||l.getLineCount()==0||t.getWidth()==0)return false;
+                for(int i=0;i<l.getLineCount();i++)if(l.getEllipsisCount(i)!=0||l.getLineWidth(i)>t.getWidth()-t.getPaddingLeft()-t.getPaddingRight()+1)return false;
+            }
+            return shortValue.getWidth()>0&&weekValue.getWidth()>0;
+        }
     }
     static int valueColor(Context c,UsageStore.Quota q,long now,boolean overlay){
-        if(!known(q,now))return overlay?0xFFC0D6CA:Fluid.muted(c);
-        if(stale(q,now))return overlay?0xFFD4DCD8:Fluid.muted(c);
+        if(!known(q,now))return overlay?OVERLAY_MUTED:Fluid.muted(c);
+        if(stale(q,now))return overlay?OVERLAY_INK:Fluid.ink(c);
         if(q.left<=10)return overlay||Fluid.dark(c)?CRITICAL:0xFFAF3232;
         if(q.left<=25)return overlay||Fluid.dark(c)?LOW:0xFF8C5708;
         return overlay?Fluid.GREEN:Fluid.accent(c);
@@ -89,22 +147,22 @@ final class QuotaUi {
         final boolean overlay;
         Tile(Context c,QuotaPanel.Period p,boolean overlay){
             this.overlay=overlay;
-            int ink=overlay?0xFFF0FFF7:Fluid.ink(c), muted=overlay?0xFFC0D6CA:Fluid.muted(c);
+            int ink=overlay?OVERLAY_INK:Fluid.ink(c), muted=overlay?OVERLAY_MUTED:Fluid.muted(c);
             view=Fluid.col(c);
-            label=Fluid.text(c,p==QuotaPanel.Period.SHORT?"Limite di 5 ore":"Limite settimanale",overlay?12:14,ink,true);
+            label=Fluid.text(c,p==QuotaPanel.Period.SHORT?"Limite di 5 ore":"Limite settimanale",overlay?15:16,ink,true);
             Fluid.add(view,label,0);
             LinearLayout row=Fluid.row(c);row.setGravity(Gravity.CENTER_VERTICAL);
-            value=Fluid.text(c,"—",overlay?29:38,ink,true);
+            value=Fluid.text(c,"—",overlay?36:40,ink,true);
             row.addView(value,new LinearLayout.LayoutParams(-2,-2));
-            used=Fluid.text(c,"",overlay?12:14,muted,false);
+            used=Fluid.text(c,"",overlay?14:15,muted,false);
             used.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);
             LinearLayout.LayoutParams u=new LinearLayout.LayoutParams(0,-2,1);u.leftMargin=Fluid.dp(c,10);row.addView(used,u);
             Fluid.add(view,row,0);
             bar=QuotaUi.bar(c);
             Fluid.add(view,bar,2);
-            renewal=Fluid.text(c,"",overlay?12:14,ink,true);
+            renewal=Fluid.text(c,"",overlay?15:16,ink,true);
             Fluid.add(view,renewal,4);
-            fresh=Fluid.text(c,"",overlay?11:12,muted,false);
+            fresh=Fluid.text(c,"",13,muted,false);
             Fluid.add(view,fresh,1);
         }
         void update(UsageStore.Quota q,long now){
@@ -120,10 +178,12 @@ final class QuotaUi {
             }
             if(q==null){
                 renewal.setText("Apri Utilizzo e limiti");
-                fresh.setText("La percentuale non è stimata dagli invii.");
+                fresh.setText("Quota non ancora letta.");
             }else{
                 renewal.setText(q.reset==0?"Rinnovo non rilevato":q.expired(now)?"Rinnovo da verificare":"Rinnovo tra "+compactCountdown(q,now)+(q.precision==0?" · "+time(q.reset):""));
-                fresh.setText((q.afterActivity?"Nuova attività · letta ":stale(q,now)?"Da aggiornare · ":"Letta ")+age(q.seen,now)+" · "+time(q.seen));
+                fresh.setText((stale(q,now)?"Da aggiornare · ":"Letta ")+age(q.seen,now));
+                fresh.setContentDescription(fresh.getText()+" · "+time(q.seen));
+                fresh.setTextColor(stale(q,now)?(overlay||Fluid.dark(c)?LOW:0xFF8C5708):overlay?OVERLAY_MUTED:Fluid.muted(c));
             }
         }
     }
