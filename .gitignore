@@ -5,3 +5,6 @@ local.properties
 *.jks
 *.p12
 *.apk
+# MDO Core - Android
+*.keystore
+*.aab
