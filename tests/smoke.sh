@@ -57,6 +57,21 @@ sleep 4
 # use its own dump to prove the live service heartbeat.
 adb shell am start -W -n mdotest.usagefixture/.QuotaFixtureActivity
 sleep 6
+# Reading the official quota settings must not require showing the popup over it.
+popup_bounds() { adb exec-out screencap | python3 tests/popup_bounds.py; }
+assert_popup_hidden() {
+  local error
+  if error=$(popup_bounds 2>&1); then
+    echo "Unexpected visible popup on $1: $error"; exit 1
+  fi
+  if [[ "$error" != "No visible popup" ]]; then
+    echo "Could not verify hidden popup on $1: $error"; exit 1
+  fi
+  echo "Popup hidden on $1."
+}
+assert_popup_hidden "quota settings"
+adb shell am start -W -n mdotest.usagefixture/.FixtureActivity
+sleep 4
 # The debug-only marker comes from measured native TextViews, not a mockup.
 adb logcat -d -s MDOUsageLayout:I '*:S' | grep -q 'compact_layout_valid=true'
 echo 'Two-row popup: measured text fits and baselines align.'
@@ -112,6 +127,9 @@ PYQUOTA
 # A second observed quota snapshot must refresh the visible remaining percentages.
 adb shell am start -S -W -n mdotest.usagefixture/.QuotaFixtureActivity --ei shortPercent 74 --ei weekPercent 64
 sleep 6
+assert_popup_hidden "quota settings after update"
+adb shell am start -W -n mdotest.usagefixture/.FixtureActivity
+sleep 4
 adb logcat -d -s MDOUsageLayout:I '*:S' | grep -q 'compact_percent_update_valid=true'
 adb exec-out run-as it.mdovideo.usage cat shared_prefs/settings.xml > /tmp/usage-delta.xml
 python3 - <<'PYDELTA'
@@ -123,7 +141,6 @@ print('Updated percentages displayed without delta labels; quota readings persis
 PYDELTA
 capture_popup delta
 # Independently verify the real window's geometry by screen pixels.
-popup_bounds() { adb exec-out screencap | python3 tests/popup_bounds.py; }
 read -r ax ay bx by sw sh < <(popup_bounds)
 read -r gapleft gapright rowcenter < <(adb logcat -d -s MDOFixtureDock:I '*:S' | awk '/MDOFixtureDock:/{print $(NF-2),$(NF-1),$NF}' | tail -1)
 python3 - "$ax" "$ay" "$bx" "$by" "$gapleft" "$gapright" "$rowcenter" <<'PYDOCK'
@@ -174,10 +191,25 @@ a=list(map(int,sys.argv[1:]))
 assert max(abs(x-y) for x,y in zip(a[:4],a[4:]))<=3, a
 print('Collapse restores exactly the previously dragged position.')
 PYRESTORE
+# Opening the same app's navigation drawer must hide the overlay even
+# when the conversation remains in the background. Returning to the chat
+# restores its exact dragged anchor.
+adb shell input tap $((gapleft/2)) "$rowcenter"
+sleep 2
+assert_popup_hidden "navigation drawer"
+adb shell input tap $((gapleft/2)) "$rowcenter"
+sleep 2
+read -r rx ry sx sy sw sh < <(popup_bounds)
+python3 - "$mx" "$my" "$nx" "$ny" "$rx" "$ry" "$sx" "$sy" <<'PYDRAWER'
+import sys
+a=list(map(int,sys.argv[1:]))
+assert max(abs(x-y) for x,y in zip(a[:4],a[4:]))<=3, a
+print('Returning from navigation restores the dragged position.')
+PYDRAWER
 # Switching apps removes the overlay; reopening restores the saved anchor.
 adb shell am start -W -n it.mdovideo.usage/.MainActivity
 sleep 2
-adb shell am start -W -n mdotest.usagefixture/.QuotaFixtureActivity --ei shortPercent 74 --ei weekPercent 64
+adb shell am start -W -n mdotest.usagefixture/.FixtureActivity
 sleep 4
 read -r rx ry sx sy sw sh < <(popup_bounds)
 python3 - "$mx" "$my" "$nx" "$ny" "$rx" "$ry" "$sx" "$sy" <<'PYPERSIST'

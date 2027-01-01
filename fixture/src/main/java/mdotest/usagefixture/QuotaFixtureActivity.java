@@ -16,7 +16,7 @@ public class QuotaFixtureActivity extends Activity {
         super.onCreate(b);
         LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);
         LinearLayout row=new LinearLayout(this);row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        Button left=control("L","Open navigation menu"),voice=control("V","Voice mode"),more=control("R","More options");
+        Button left=control("L","Navigate back"),voice=control("V","Help"),more=control("R","Information");
         row.addView(left,new LinearLayout.LayoutParams(dp(48),dp(52)));
         row.addView(new android.view.View(this),new LinearLayout.LayoutParams(0,dp(52),1));
         row.addView(voice,new LinearLayout.LayoutParams(dp(56),dp(52)));
@@ -24,7 +24,7 @@ public class QuotaFixtureActivity extends Activity {
         l.addView(row,new LinearLayout.LayoutParams(-1,dp(56)));
         row.post(()->{
             int[] a=new int[2],v=new int[2];left.getLocationOnScreen(a);voice.getLocationOnScreen(v);
-            android.util.Log.i("MDOFixtureDock",(a[0]+left.getWidth())+" "+v[0]+" "+(a[1]+left.getHeight()/2));
+            android.util.Log.i("MDOFixtureSettings",(a[0]+left.getWidth())+" "+v[0]+" "+(a[1]+left.getHeight()/2));
         });
         add(l,"Utilizzo e limiti",26);add(l,"Limite di utilizzo di 5 ore",20);add(l,getIntent().getIntExtra("shortPercent",77)+"% rimanente",18);add(l,"Ripristino tra 4 h e 11 min",15);
         add(l,"Limite di utilizzo settimanale",20);add(l,getIntent().getIntExtra("weekPercent",65)+"% rimanente",18);add(l,"Ripristino tra 6 giorni e 15 h",15);

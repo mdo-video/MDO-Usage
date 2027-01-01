@@ -4,12 +4,31 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.*;
 /** Synthetic accessible controls for CI only, not a ChatGPT clone. */
 public class FixtureActivity extends Activity {
+    private int dp(int d){return Math.round(d*getResources().getDisplayMetrics().density);}
+    private Button control(String text,String label){
+        Button b=new Button(this);b.setText(text);b.setContentDescription(label);b.setAllCaps(false);
+        b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(0,0,0,0);return b;
+    }
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
         LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);
+        FrameLayout root=new FrameLayout(this);
+        root.addView(l,new FrameLayout.LayoutParams(-1,-1));
+        LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
+        Button left=control("L","Open navigation menu"),voice=control("V","Voice mode"),more=control("R","More options");
+        row.addView(left,new LinearLayout.LayoutParams(dp(48),dp(52)));
+        row.addView(new View(this),new LinearLayout.LayoutParams(0,dp(52),1));
+        row.addView(voice,new LinearLayout.LayoutParams(dp(56),dp(52)));
+        row.addView(more,new LinearLayout.LayoutParams(dp(48),dp(52)));
+        l.addView(row,new LinearLayout.LayoutParams(-1,dp(56)));
+        row.post(()->{
+            int[] a=new int[2],v=new int[2];left.getLocationOnScreen(a);voice.getLocationOnScreen(v);
+            android.util.Log.i("MDOFixtureDock",(a[0]+left.getWidth())+" "+v[0]+" "+(a[1]+left.getHeight()/2));
+        });
         Button model=new Button(this);model.setAllCaps(false);model.setText("GPT test Thinking");l.addView(model);
         TextView test=new TextView(this);test.setText("Synthetic accessibility test fixture");test.setGravity(Gravity.CENTER);
         l.addView(test,new LinearLayout.LayoutParams(-1,0,1));
@@ -27,6 +46,17 @@ public class FixtureActivity extends Activity {
         l.addView(composer,new LinearLayout.LayoutParams(-1,-2));
         l.setFocusableInTouchMode(true);l.requestFocus();
         getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
-        setContentView(l);
+        // Simulate an in-app navigation panel while the chat's composer still
+        // exists in the accessibility tree. No ChatGPT interface is recreated.
+        LinearLayout drawer=new LinearLayout(this);
+        drawer.setOrientation(LinearLayout.VERTICAL);drawer.setBackgroundColor(0xFFEEEEEE);
+        drawer.setClickable(true);drawer.setVisibility(View.GONE);
+        Button home=control("Home","Home"),other=control("Altro","Altro");
+        drawer.addView(home,new LinearLayout.LayoutParams(-1,dp(52)));
+        drawer.addView(other,new LinearLayout.LayoutParams(-1,dp(52)));
+        root.addView(drawer,new FrameLayout.LayoutParams(dp(240),-1,Gravity.LEFT));
+        left.setOnClickListener(v->drawer.setVisibility(View.VISIBLE));
+        home.setOnClickListener(v->drawer.setVisibility(View.GONE));
+        setContentView(root);
     }
 }

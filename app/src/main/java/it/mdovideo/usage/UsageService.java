@@ -27,7 +27,9 @@ public final class UsageService extends AccessibilityService {
     private boolean compactLayoutLogged,compactDeltaLogged;
     private long refreshUntil,confirmedUntil;
     private WindowManager.LayoutParams pos;
-    private boolean expanded,active,limitVisible;
+    private boolean expanded,active,limitVisible,chatSurface;
+    private long chatEvidenceAt;
+    private int overlayRevision;
     // The compact anchor is independent of the expanded window position.
     // X is the distance from the right edge, as in previous versions.
     private int compactX,compactY;
@@ -91,6 +93,9 @@ public final class UsageService extends AccessibilityService {
             queueScan();
             if(!active)return;
         }
+        // Settings searches and navigation controls are not chat input. Events
+        // still schedule scans so we can detect a return to the conversation.
+        if(!chatSurface){queueScan();return;}
         long now=SystemClock.elapsedRealtime();
         if(type==AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED){
             AccessibilityNodeInfo n=e.getSource();
@@ -236,14 +241,31 @@ public final class UsageService extends AccessibilityService {
             if(active && previousTick>0)store.activity(now-previousTick);
             previousTick=now; active=true;
             Diagnostics.reason("ChatGPT in primo piano");
-            // Do not wait for the full accessibility tree before displaying the overlay.
-            if(store.prefs.getBoolean("overlay",true))showOverlay(); else hideOverlay();
             Rect bounds=new Rect();root.getBoundsInScreen(bounds);
             if(bounds.isEmpty())bounds.set(0,0,getResources().getDisplayMetrics().widthPixels,getResources().getDisplayMetrics().heightPixels);
             lastBounds.set(bounds);
             Scan result=new Scan(bounds);
             walk(root,result,0);
-            updateHeaderDock(result);
+            // The app can remain in the foreground while a drawer or settings
+            // covers its chat. In that case the popup must not cover navigation.
+            boolean blocked=result.navigationVisible() || result.settingsVisible()
+                || (result.quotaHeader&&result.composer.isEmpty());
+            boolean hasChat=!result.composer.isEmpty() || result.chatHeader();
+            if(blocked)chatEvidenceAt=0;
+            else if(hasChat)chatEvidenceAt=now;
+            boolean inChat=!blocked&&(hasChat||(chatSurface&&now-chatEvidenceAt<650L));
+            if(!inChat&&chatSurface){
+                detector.resetWindow();lastComposer.setEmpty();composerAt=0;lastComposerLength=-1;
+            }
+            chatSurface=inChat;
+            if(inChat){
+                // Keep the last real toolbar gap across a brief missing node
+                // during an animation instead of jumping to a fallback anchor.
+                updateHeaderDock(result);
+                if(store.prefs.getBoolean("overlay",true))showOverlay();else hideOverlay();
+            }else{
+                dockGap.setEmpty();hideOverlay();
+            }
             // Settings > Usage is a distinct, composer-free screen. Only
             // allowlisted semantic labels are used; no screenshots or automation.
             long wall=System.currentTimeMillis();
@@ -263,14 +285,14 @@ public final class UsageService extends AccessibilityService {
             }
             model=result.model; modelAt=now;
             Diagnostics.scan(!result.composer.isEmpty(),result.send,result.stop,result.nodes,result.visible,result.editors,result.controls,result.webViews,root.getChildCount());
-            if(!result.composer.isEmpty()){
+            if(inChat&&!result.composer.isEmpty()){
                 lastComposer.set(result.composer);composerAt=now;
                 if(lastComposerLength>0&&result.editorLength==0)Diagnostics.edit(true);
                 lastComposerLength=result.editorLength;
                 if(detector.input(result.editorLength,now))record("composer",now);
             }
-            if(detector.scan(result.send,result.stop,now))record("transition",now);
-            WebQuotaSync.observeResponse(this,!result.composer.isEmpty(),result.stop);
+            if(inChat&&detector.scan(result.send,result.stop,now))record("transition",now);
+            WebQuotaSync.observeResponse(this,inChat&&!result.composer.isEmpty(),inChat&&result.stop);
             if(result.exhausted&&(result.reset>wall||result.upgradeAction&&result.newChatAction))result.limit=true;
             UsageStore.Limit priorLimit=store.latestLimit();
             if(result.limit&&(!limitVisible||(result.reset>wall&&(priorLimit==null||priorLimit.reset==0)))){
@@ -287,7 +309,20 @@ public final class UsageService extends AccessibilityService {
         final java.util.ArrayList<HeaderControl> headerLeft=new java.util.ArrayList<>(),headerRight=new java.util.ArrayList<>();
         int editorLength=-1;
         int nodes,visible,editors,controls,webViews;
-        boolean quotaHeader;
+        boolean quotaHeader,drawerHome,drawerMore,drawerNew,drawerSettings,drawerChat;
+        boolean settingsTitle,settingsSearch,settingsAccount,settingsPersonalize,headerBack;
+        boolean navigationVisible(){
+            return drawerHome&&(drawerMore||drawerChat||drawerNew&&drawerSettings);
+        }
+        boolean settingsVisible(){
+            return settingsTitle||settingsSearch||settingsAccount&&settingsPersonalize||headerBack&&!chatHeader();
+        }
+        boolean chatHeader(){
+            // Back + information buttons on settings are not a chat toolbar.
+            for(HeaderControl a:headerLeft)for(HeaderControl b:headerRight)
+                if(a.named&&b.named&&b.r.left>a.r.right&&Math.abs(a.r.centerY()-b.r.centerY())<=Math.max(a.r.height(),b.r.height())/2)return true;
+            return false;
+        }
         boolean send,stop,limit,exhausted,upgradeAction,newChatAction;
         Signals.Model model=Signals.Model.UNKNOWN;
         long reset;
@@ -324,7 +359,7 @@ public final class UsageService extends AccessibilityService {
                 -(a.named?Fluid.dp(this,80):0)-(b.named?Fluid.dp(this,80):0);
             if(score<best){best=score;l=a;r=b;}
         }
-        if(l==null||r==null){dockGap.setEmpty();return;}
+        if(l==null||r==null)return;
         int rowY=(l.r.centerY()+r.r.centerY())/2;
         int left=l.r.right,right=r.r.left,top=Math.min(l.r.top,r.r.top),bottom=Math.max(l.r.bottom,r.r.bottom);
         // Include both right-hand controls and any enclosing clickable group.
@@ -335,7 +370,6 @@ public final class UsageService extends AccessibilityService {
             right=Math.min(right,b.r.left);top=Math.min(top,b.r.top);bottom=Math.max(bottom,b.r.bottom);
         }
         if(right-left>=Fluid.dp(this,45))dockGap.set(left,top,right,bottom);
-        else dockGap.setEmpty();
     }
     private boolean isControl(AccessibilityNodeInfo n){
         if(editor(n))return false;
@@ -357,6 +391,35 @@ public final class UsageService extends AccessibilityService {
             if(c!=null){try{if(controlSignal(c,send,depth-1))return true;}finally{c.recycle();}}
         }
         return false;
+    }
+    private void surfaceLabel(Scan s,CharSequence value,Rect r,boolean editor){
+        if(value==null||value.length()>64)return;
+        String label=Signals.normalized(value);
+        int w=s.bounds.width(),h=s.bounds.height();
+        if(w<=0||h<=0)return;
+        float y=(r.centerY()-s.bounds.top)/(float)h;
+        boolean left=r.left<s.bounds.left+w*.24f&&r.centerX()<s.bounds.left+w*.57f;
+        boolean small=r.height()<=Fluid.dp(this,96);
+        // Only allowlisted navigation labels at their expected screen positions.
+        // Home in the bottom tab bar, or arbitrary conversation text, is not
+        // sufficient to hide the overlay.
+        if(!editor&&small&&left&&y<.34f){
+            if(label.equals("home"))s.drawerHome=true;
+            if(label.equals("altro")||label.equals("more"))s.drawerMore=true;
+            if(label.equals("chat")||label.equals("chats"))s.drawerChat=true;
+        }
+        if(!editor&&small&&y>.55f&&left&&(label.equals("nuova")||label.equals("new")||label.equals("new chat")||label.equals("nuova chat")))s.drawerNew=true;
+        if(!editor&&small&&y>.55f&&(label.equals("impostazioni")||label.equals("settings")))s.drawerSettings=true;
+        if(!editor&&small&&left&&r.centerY()<=s.bounds.top+Fluid.dp(this,100)
+                &&(label.equals("indietro")||label.equals("torna indietro")||label.equals("back")
+                ||label.equals("navigate back")||label.equals("navigate up")))s.headerBack=true;
+        if(!editor&&small&&r.centerY()<=s.bounds.top+Fluid.dp(this,100)
+                &&r.centerX()>s.bounds.left+w*.25f&&r.centerX()<s.bounds.left+w*.75f
+                &&(label.equals("impostazioni")||label.equals("settings")))s.settingsTitle=true;
+        if(editor&&(label.equals("cerca nelle impostazioni")||label.equals("search settings")
+                ||label.equals("search in settings")))s.settingsSearch=true;
+        if(!editor&&small&&y<.40f&&label.equals("account"))s.settingsAccount=true;
+        if(!editor&&small&&y<.55f&&(label.equals("personalizza chatgpt")||label.equals("customize chatgpt")))s.settingsPersonalize=true;
     }
     private void walk(AccessibilityNodeInfo root,Scan s,int ignored){
         // Breadth-first traversal: even an invisible/unimportant wrapper can
@@ -382,7 +445,18 @@ public final class UsageService extends AccessibilityService {
                     if(cls!=null&&cls.toString().contains("WebView"))s.webViews++;
                     boolean ed=editor(n);if(ed)s.editors++;
                     boolean control=!ed&&isControl(n);if(control)s.controls++;
-                    if(onScreen&&n.isVisibleToUser()&&!ed)collectHeaderControl(s,n,r,control);
+                    if(onScreen&&n.isVisibleToUser()){
+                        if(!ed){
+                            collectHeaderControl(s,n,r,control);
+                            surfaceLabel(s,n.getText(),r,false);
+                            surfaceLabel(s,n.getContentDescription(),r,false);
+                        }else{
+                            // Do not inspect the editor's typed value for
+                            // navigation detection; only its accessible hint.
+                            surfaceLabel(s,n.getHintText(),r,true);
+                            surfaceLabel(s,n.getContentDescription(),r,true);
+                        }
+                    }
                     if(onScreen&&ed&&composerGeometry(r,s.bounds)&&(s.composer.isEmpty()||r.centerY()>s.composer.centerY())){
                         s.composer.set(r);s.editorLength=editorLength(n);
                     }
@@ -451,7 +525,7 @@ public final class UsageService extends AccessibilityService {
     }
     private void deactivate(){
         if(active)WebQuotaSync.responseUnavailable(this);
-        active=false;limitVisible=false;previousTick=0;modelAt=0;model=Signals.Model.UNKNOWN;
+        active=false;chatSurface=false;chatEvidenceAt=0;limitVisible=false;previousTick=0;modelAt=0;model=Signals.Model.UNKNOWN;
         detector.resetWindow();lastComposer.setEmpty();lastBounds.setEmpty();dockGap.setEmpty();composerAt=0;lastComposerLength=-1;hideOverlay();
     }
     private void notifyLimit(Signals.Model m,long reset){
@@ -483,7 +557,8 @@ public final class UsageService extends AccessibilityService {
             if(r-l!=or-ol||b-t!=ob-ot)clampPopupAfterLayout();
         });
         rebuildOverlay();
-        try{wm.addView(overlay,pos);Diagnostics.popup(true);redraw();}
+        overlay.setAlpha(0f);
+        try{wm.addView(overlay,pos);Diagnostics.popup(true);redraw();settleOverlay(++overlayRevision,0,null);}
         catch(RuntimeException e){Diagnostics.failure("popup",e);Diagnostics.popup(false);overlay=null;chip=null;compact=null;status=null;refreshButton=null;quotaShort=null;quotaWeek=null;}
     }
     private void rebuildOverlay(){
@@ -589,9 +664,40 @@ public final class UsageService extends AccessibilityService {
     private void setExpanded(boolean value){
         if(overlay==null||expanded==value)return;
         draggingCompact=false;
+        // Do not expose a frame measured with the old window size/gravity.
+        // Android can otherwise briefly draw the expanded panel near the
+        // compact anchor and jump to the center on the following layout pass.
+        overlay.animate().cancel();overlay.setAlpha(0f);
         expanded=value;
         rebuildOverlay();
         redraw();
+        settleOverlay(++overlayRevision,0,null);
+    }
+    private void settleOverlay(int revision,int attempt,Rect previous){
+        LinearLayout current=overlay;
+        if(current==null)return;
+        current.postDelayed(()->{
+            if(overlay!=current||overlayRevision!=revision||!current.isAttachedToWindow())return;
+            if(!expanded&&!draggingCompact)placeCompact(true);
+            int[] xy=new int[2];current.getLocationOnScreen(xy);
+            Rect actual=new Rect(xy[0],xy[1],xy[0]+current.getWidth(),xy[1]+current.getHeight());
+            boolean measured=!actual.isEmpty(),stable=measured&&actual.equals(previous);
+            if(expanded&&measured&&stable&&attempt<5){
+                Rect frame=popupFrame();
+                int dx=frame.centerX()-actual.centerX(),dy=frame.centerY()-actual.centerY();
+                // Respect the actual safe screen area if the window manager's
+                // default center is offset by asymmetric system insets.
+                if(Math.abs(dx)>Fluid.dp(this,3)||Math.abs(dy)>Fluid.dp(this,3)){
+                    pos.x+=dx;pos.y+=dy;
+                    try{wm.updateViewLayout(current,pos);}catch(RuntimeException ignored){}
+                    settleOverlay(revision,attempt+1,null);return;
+                }
+            }
+            if((!stable||attempt<2)&&attempt<7){
+                settleOverlay(revision,attempt+1,actual);return;
+            }
+            current.animate().alpha(1f).setDuration(100).start();
+        },attempt==0?55L:40L);
     }
     private void saveCompactPosition(){
         store.prefs.edit().putInt("overlay_x",compactX).putInt("overlay_y",compactY).putBoolean("overlay_docked",docked).apply();
@@ -664,7 +770,10 @@ public final class UsageService extends AccessibilityService {
     }
     @Override public void onConfigurationChanged(android.content.res.Configuration config){
         super.onConfigurationChanged(config);
-        if(overlay!=null){draggingCompact=false;dockGap.setEmpty();rebuildOverlay();redraw();}
+        if(overlay!=null){
+            draggingCompact=false;dockGap.setEmpty();overlay.animate().cancel();overlay.setAlpha(0f);
+            rebuildOverlay();redraw();settleOverlay(++overlayRevision,0,null);
+        }
     }
     private TextView overlayButton(String label,Runnable action){
         TextView t=Fluid.text(this,label,15,QuotaUi.OVERLAY_INK,true);t.setGravity(Gravity.CENTER);t.setMinHeight(Fluid.dp(this,44));t.setOnClickListener(v->action.run());return t;
@@ -717,7 +826,10 @@ public final class UsageService extends AccessibilityService {
             :WebQuotaSync.label(this,false)+" · "+QuotaUi.freshness(a,b,now));
     }
     private void hideOverlay(){
-        if(overlay!=null){try{wm.removeViewImmediate(overlay);}catch(RuntimeException ignored){}}
+        if(overlay!=null){
+            ++overlayRevision;overlay.animate().cancel();
+            try{wm.removeViewImmediate(overlay);}catch(RuntimeException ignored){}
+        }
         overlay=null;chip=null;compact=null;status=null;refreshButton=null;quotaShort=null;quotaWeek=null;expanded=false;draggingCompact=false;Diagnostics.popup(false);
     }
     @Override public void onInterrupt(){deactivate();}
