@@ -95,7 +95,7 @@ final class QuotaUi {
     static final class Compact {
         final LinearLayout view,columns;
         final TextView title,footer;
-        final TextView shortLabel,weekLabel,shortValue,weekValue,shortTimer,weekTimer,shortDrop,weekDrop;
+        final TextView shortLabel,weekLabel,shortValue,weekValue,shortTimer,weekTimer;
         Compact(Context c){
             view=Fluid.col(c);columns=view;
             title=Fluid.text(c,"",10,OVERLAY_MUTED,true);title.setVisibility(View.GONE);
@@ -103,33 +103,31 @@ final class QuotaUi {
             weekLabel=Fluid.text(c,"7g",10,OVERLAY_MUTED,true);
             shortValue=Fluid.text(c,"—",14,OVERLAY_INK,true);
             weekValue=Fluid.text(c,"—",14,OVERLAY_INK,true);
-            shortDrop=Fluid.text(c,"",10,CRITICAL,true);weekDrop=Fluid.text(c,"",10,CRITICAL,true);
             shortTimer=Fluid.text(c,"—",10,OVERLAY_MUTED,false);weekTimer=Fluid.text(c,"—",10,OVERLAY_MUTED,false);
-            addRow(c,shortLabel,shortValue,shortDrop,shortTimer,0);
-            addRow(c,weekLabel,weekValue,weekDrop,weekTimer,2);
+            addRow(c,shortLabel,shortValue,shortTimer,0);
+            addRow(c,weekLabel,weekValue,weekTimer,2);
             footer=Fluid.text(c,"",10,OVERLAY_MUTED,true);
             footer.setVisibility(View.GONE);footer.setIncludeFontPadding(false);
             Fluid.add(view,footer,2);
         }
-        private void addRow(Context c,TextView label,TextView val,TextView delta,TextView clock,int top){
+        private void addRow(Context c,TextView label,TextView val,TextView clock,int top){
             LinearLayout row=Fluid.row(c);
             row.setGravity(Gravity.TOP|Gravity.START);
             row.setBaselineAligned(true);
             // Natural text height and a shared baseline: labels must never ride
             // above the numbers or overlap the rounded outline.
-            for(TextView t:new TextView[]{label,val,delta,clock}){
+            for(TextView t:new TextView[]{label,val,clock}){
                 t.setIncludeFontPadding(false);
                 t.setSingleLine(true);
                 t.setGravity(Gravity.START|Gravity.TOP);
             }
             val.setGravity(Gravity.END|Gravity.TOP);
-            for(TextView t:new TextView[]{label,val,delta,clock}){
+            for(TextView t:new TextView[]{label,val,clock}){
                 LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2);
-                if(t==val||t==delta)lp.leftMargin=Fluid.dp(c,3);
+                if(t==val)lp.leftMargin=Fluid.dp(c,3);
                 if(t==clock)lp.leftMargin=Fluid.dp(c,6);
                 row.addView(t,lp);
             }
-            delta.setVisibility(View.GONE);
             Fluid.add(view,row,top);
         }
         private int textWidth(TextView t,CharSequence value){
@@ -144,21 +142,15 @@ final class QuotaUi {
             }
             return width;
         }
-        private void fitColumns(boolean delta){
+        private void fitColumns(){
             int w=sharedWidth(shortLabel,weekLabel,null)+sharedWidth(shortValue,weekValue,"100%")
                 +sharedWidth(shortTimer,weekTimer,null)+Fluid.dp(view.getContext(),9);
-            if(delta)w+=sharedWidth(shortDrop,weekDrop,null)+Fluid.dp(view.getContext(),3);
             // Status can wrap within the counter but cannot make it wider.
             if(footer.getMaxWidth()!=w)footer.setMaxWidth(w);
         }
         void update(UsageStore.Quota a,UsageStore.Quota b,long now,boolean refreshing,boolean confirmed){
             Context c=view.getContext();
             set(shortValue,percent(a,now));set(weekValue,percent(b,now));
-            String ad=drop(a,now),bd=drop(b,now);
-            boolean changed=!ad.isEmpty()||!bd.isEmpty();
-            set(shortDrop,ad.replace(" pp",""));set(weekDrop,bd.replace(" pp",""));
-            shortDrop.setVisibility(!changed?View.GONE:ad.isEmpty()?View.INVISIBLE:View.VISIBLE);
-            weekDrop.setVisibility(!changed?View.GONE:bd.isEmpty()?View.INVISIBLE:View.VISIBLE);
             shortValue.setTextColor(compactValueColor(c,a,now));weekValue.setTextColor(compactValueColor(c,b,now));
             set(shortTimer,a==null?"—":renewalClock(a.reset,a.precision,now));
             set(weekTimer,b==null?"—":renewalClock(b.reset,b.precision,now));
@@ -167,7 +159,7 @@ final class QuotaUi {
             footer.setVisibility(notice?View.VISIBLE:View.GONE);
             set(footer,WebQuotaSync.label(c,true));
             footer.setTextColor(LOW);
-            fitColumns(changed);
+            fitColumns();
             shortTimer.setTextColor(refreshing?LOW:OVERLAY_MUTED);
             weekTimer.setTextColor(refreshing?LOW:OVERLAY_MUTED);
         }
@@ -183,15 +175,15 @@ final class QuotaUi {
         private void set(TextView view,String text){if(!android.text.TextUtils.equals(view.getText(),text))view.setText(text);}
         boolean layoutValid(){
             if(!view.isShown()||view.getWidth()==0)return false;
-            for(TextView t:new TextView[]{shortLabel,weekLabel,shortValue,weekValue,shortTimer,weekTimer,shortDrop,weekDrop,footer}){
+            for(TextView t:new TextView[]{shortLabel,weekLabel,shortValue,weekValue,shortTimer,weekTimer,footer}){
                 if(t.getVisibility()!=View.VISIBLE)continue;
                 android.text.Layout l=t.getLayout();
                 if(l==null||l.getLineCount()==0||t.getWidth()==0)return false;
                 for(int i=0;i<l.getLineCount();i++)if(l.getEllipsisCount(i)!=0||l.getLineWidth(i)>t.getWidth()-t.getPaddingLeft()-t.getPaddingRight()+1)return false;
             }
             return shortValue.getWidth()>0&&weekValue.getWidth()>0
-                &&aligned(shortLabel,shortValue,shortDrop,shortTimer)
-                &&aligned(weekLabel,weekValue,weekDrop,weekTimer)
+                &&aligned(shortLabel,shortValue,shortTimer)
+                &&aligned(weekLabel,weekValue,weekTimer)
                 &&shortLabel.getLeft()==weekLabel.getLeft()
                 &&shortValue.getLeft()==weekValue.getLeft()
                 &&shortTimer.getLeft()==weekTimer.getLeft()
@@ -236,7 +228,7 @@ final class QuotaUi {
             Context c=view.getContext();
             boolean present=known(q,now);
             value.setText(percent(q,now));value.setTextColor(valueColor(c,q,now,overlay));
-            used.setText(present?"rimanente\n"+(100-q.left)+"% utilizzato"+(q.drop>0?"\nUltimo calo "+drop(q,now):""):q==null?"Non ancora letta":q.expired(now)?"Da aggiornare":"Dato non leggibile");
+            used.setText(present?"rimanente\n"+(100-q.left)+"% utilizzato":q==null?"Non ancora letta":q.expired(now)?"Da aggiornare":"Dato non leggibile");
             bar.setVisibility(present?View.VISIBLE:View.GONE);
             if(present){
                 bar.setProgress(q.left);

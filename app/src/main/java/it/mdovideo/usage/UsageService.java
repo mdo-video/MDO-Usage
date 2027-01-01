@@ -7,6 +7,7 @@ import android.content.*;
 import android.content.pm.PackageManager;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
+import android.graphics.Point;
 import android.os.*;
 import android.view.*;
 import android.view.accessibility.*;
@@ -30,7 +31,8 @@ public final class UsageService extends AccessibilityService {
     // The compact anchor is independent of the expanded window position.
     // X is the distance from the right edge, as in previous versions.
     private int compactX,compactY;
-    private boolean draggingCompact;
+    private boolean draggingCompact,docked;
+    private final Rect dockGap=new Rect();
     private boolean serviceAlive;
     private long previousTick, modelAt, lastScan;
     private final Rect lastComposer=new Rect(), lastBounds=new Rect();
@@ -241,6 +243,7 @@ public final class UsageService extends AccessibilityService {
             lastBounds.set(bounds);
             Scan result=new Scan(bounds);
             walk(root,result,0);
+            updateHeaderDock(result);
             // Settings > Usage is a distinct, composer-free screen. Only
             // allowlisted semantic labels are used; no screenshots or automation.
             long wall=System.currentTimeMillis();
@@ -276,10 +279,12 @@ public final class UsageService extends AccessibilityService {
             }
             limitVisible=result.limit;
             redraw();
+            if(docked&&!expanded&&!draggingCompact)clampPopupAfterLayout();
         }finally{root.recycle();}
     }
     private static final class Scan{
         final Rect bounds,composer=new Rect();
+        final java.util.ArrayList<HeaderControl> headerLeft=new java.util.ArrayList<>(),headerRight=new java.util.ArrayList<>();
         int editorLength=-1;
         int nodes,visible,editors,controls,webViews;
         boolean quotaHeader;
@@ -287,6 +292,50 @@ public final class UsageService extends AccessibilityService {
         Signals.Model model=Signals.Model.UNKNOWN;
         long reset;
         Scan(Rect b){bounds=new Rect(b);}
+    }
+    private static final class HeaderControl{
+        final Rect r;final boolean named;
+        HeaderControl(Rect r,boolean named){this.r=new Rect(r);this.named=named;}
+    }
+    private void collectHeaderControl(Scan s,AccessibilityNodeInfo n,Rect r,boolean control){
+        int w=s.bounds.width();
+        if(w<=0||r.top<s.bounds.top-Fluid.dp(this,4)||r.centerY()>s.bounds.top+Fluid.dp(this,124)
+                ||r.height()<Fluid.dp(this,22)||r.height()>Fluid.dp(this,100)
+                ||r.width()<Fluid.dp(this,20)||r.width()>w*.44f)return;
+        float center=(r.centerX()-s.bounds.left)/(float)w;
+        boolean left=center<=.27f&&r.left<=s.bounds.left+w*.18f;
+        boolean right=center>=.65f&&r.left>=s.bounds.left+w*.49f;
+        if(!left&&!right)return;
+        String id=n.getViewIdResourceName();
+        CharSequence d=n.getContentDescription();
+        String sign=(id==null?"":id.toLowerCase(java.util.Locale.ROOT))+" "+(d!=null&&d.length()<90?Signals.normalized(d):"");
+        boolean named=left?(sign.contains("sidebar")||sign.contains("drawer")||sign.contains("navigation")||sign.contains("menu")||sign.contains("laterale"))
+            :(sign.contains("voice")||sign.contains("audio")||sign.contains("waveform")||sign.contains("more")||sign.contains("opzioni")||sign.contains("overflow")||sign.contains("menu"));
+        if(!control&&!named)return;
+        java.util.ArrayList<HeaderControl> list=left?s.headerLeft:s.headerRight;
+        if(list.size()<32)list.add(new HeaderControl(r,named));
+    }
+    private void updateHeaderDock(Scan s){
+        HeaderControl l=null,r=null;int best=Integer.MAX_VALUE,tolerance=Fluid.dp(this,24);
+        for(HeaderControl a:s.headerLeft)for(HeaderControl b:s.headerRight){
+            int diff=Math.abs(a.r.centerY()-b.r.centerY());
+            if(diff>tolerance||b.r.left-a.r.right<Fluid.dp(this,45))continue;
+            int score=diff+(Math.min(a.r.centerY(),b.r.centerY())-s.bounds.top)
+                -(a.named?Fluid.dp(this,80):0)-(b.named?Fluid.dp(this,80):0);
+            if(score<best){best=score;l=a;r=b;}
+        }
+        if(l==null||r==null){dockGap.setEmpty();return;}
+        int rowY=(l.r.centerY()+r.r.centerY())/2;
+        int left=l.r.right,right=r.r.left,top=Math.min(l.r.top,r.r.top),bottom=Math.max(l.r.bottom,r.r.bottom);
+        // Include both right-hand controls and any enclosing clickable group.
+        for(HeaderControl a:s.headerLeft)if(Math.abs(a.r.centerY()-rowY)<=tolerance&&a.r.right<right){
+            left=Math.max(left,a.r.right);top=Math.min(top,a.r.top);bottom=Math.max(bottom,a.r.bottom);
+        }
+        for(HeaderControl b:s.headerRight)if(Math.abs(b.r.centerY()-rowY)<=tolerance&&b.r.left>left){
+            right=Math.min(right,b.r.left);top=Math.min(top,b.r.top);bottom=Math.max(bottom,b.r.bottom);
+        }
+        if(right-left>=Fluid.dp(this,45))dockGap.set(left,top,right,bottom);
+        else dockGap.setEmpty();
     }
     private boolean isControl(AccessibilityNodeInfo n){
         if(editor(n))return false;
@@ -333,6 +382,7 @@ public final class UsageService extends AccessibilityService {
                     if(cls!=null&&cls.toString().contains("WebView"))s.webViews++;
                     boolean ed=editor(n);if(ed)s.editors++;
                     boolean control=!ed&&isControl(n);if(control)s.controls++;
+                    if(onScreen&&n.isVisibleToUser()&&!ed)collectHeaderControl(s,n,r,control);
                     if(onScreen&&ed&&composerGeometry(r,s.bounds)&&(s.composer.isEmpty()||r.centerY()>s.composer.centerY())){
                         s.composer.set(r);s.editorLength=editorLength(n);
                     }
@@ -402,7 +452,7 @@ public final class UsageService extends AccessibilityService {
     private void deactivate(){
         if(active)WebQuotaSync.responseUnavailable(this);
         active=false;limitVisible=false;previousTick=0;modelAt=0;model=Signals.Model.UNKNOWN;
-        detector.resetWindow();lastComposer.setEmpty();lastBounds.setEmpty();composerAt=0;lastComposerLength=-1;hideOverlay();
+        detector.resetWindow();lastComposer.setEmpty();lastBounds.setEmpty();dockGap.setEmpty();composerAt=0;lastComposerLength=-1;hideOverlay();
     }
     private void notifyLimit(Signals.Model m,long reset){
         if(!store.prefs.getBoolean("notifications",true))return;
@@ -427,6 +477,7 @@ public final class UsageService extends AccessibilityService {
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,PixelFormat.TRANSLUCENT);
         compactX=store.prefs.getInt("overlay_x",Fluid.dp(this,10));
         compactY=store.prefs.getInt("overlay_y",Fluid.dp(this,68));
+        docked=store.prefs.getBoolean("overlay_docked",true);
         draggingCompact=false;
         overlay.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
             if(r-l!=or-ol||b-t!=ob-ot)clampPopupAfterLayout();
@@ -459,6 +510,7 @@ public final class UsageService extends AccessibilityService {
                 float dx=e.getRawX()-x,dy=e.getRawY()-y;
                 if(Math.abs(dx)+Math.abs(dy)>Fluid.dp(UsageService.this,7))moved=true;
                 if(moved&&!panelExpanded&&overlay!=null&&!expanded){
+                    docked=false;
                     Rect frame=popupFrame();
                     compactX=clamp(sx-Math.round(dx),frame.width()-overlay.getWidth());
                     compactY=clamp(sy+Math.round(dy),frame.height()-overlay.getHeight());
@@ -478,12 +530,12 @@ public final class UsageService extends AccessibilityService {
                         // release coordinate so the drop lands under the finger.
                         dragTo(e);
                         draggingCompact=false;
-                        if(moved&&!panelExpanded)saveCompactPosition();
+                        if(moved&&!panelExpanded)finishCompactDrag();
                         else if(!moved)v.performClick();
                         return true;
                     case MotionEvent.ACTION_CANCEL:
                         draggingCompact=false;
-                        if(moved&&!panelExpanded)saveCompactPosition();
+                        if(moved&&!panelExpanded)finishCompactDrag();
                         return true;
                 }return true;
             }
@@ -542,7 +594,7 @@ public final class UsageService extends AccessibilityService {
         redraw();
     }
     private void saveCompactPosition(){
-        store.prefs.edit().putInt("overlay_x",compactX).putInt("overlay_y",compactY).apply();
+        store.prefs.edit().putInt("overlay_x",compactX).putInt("overlay_y",compactY).putBoolean("overlay_docked",docked).apply();
     }
     private static int clamp(int value,int max){return Math.max(0,Math.min(value,Math.max(0,max)));}
     /** Use the available display frame, not hardcoded status/navigation bar heights. */
@@ -563,11 +615,37 @@ public final class UsageService extends AccessibilityService {
         android.util.DisplayMetrics metrics=getResources().getDisplayMetrics();
         return new Rect(0,0,metrics.widthPixels,metrics.heightPixels);
     }
+    /** The magnet uses only header control geometry, never chat content. */
+    private Point dockPosition(Rect frame,int width,int height){
+        int cx,cy;
+        if(!dockGap.isEmpty()){
+            cx=dockGap.centerX();cy=dockGap.centerY();
+            // At a large accessibility font size, don't obstruct the controls.
+            if(width>dockGap.width()-Fluid.dp(this,8)){
+                cx=frame.centerX();cy=dockGap.bottom+Fluid.dp(this,5)+height/2;
+            }
+        }else{
+            // A conservative fallback for screens that expose no toolbar nodes.
+            cx=frame.left+Math.round(frame.width()*.43f);
+            cy=frame.top+Fluid.dp(this,52);
+        }
+        return new Point(clamp(frame.right-cx-width/2,frame.width()-width),
+                clamp(cy-frame.top-height/2,frame.height()-height));
+    }
+    private void finishCompactDrag(){
+        if(overlay==null||expanded)return;
+        Point anchor=dockPosition(popupFrame(),overlay.getWidth(),overlay.getHeight());
+        int radius=Fluid.dp(this,36);
+        docked=Math.abs(compactX-anchor.x)<=radius&&Math.abs(compactY-anchor.y)<=radius;
+        saveCompactPosition();
+        placeCompact(true);
+    }
     private void placeCompact(boolean afterLayout){
         if(overlay==null||expanded||pos==null)return;
         Rect frame=popupFrame();
-        int x=afterLayout?clamp(compactX,frame.width()-overlay.getWidth()):compactX;
-        int y=afterLayout?clamp(compactY,frame.height()-overlay.getHeight()):compactY;
+        Point anchor=docked&&!draggingCompact?dockPosition(frame,overlay.getWidth(),overlay.getHeight()):null;
+        int x=anchor!=null?anchor.x:afterLayout?clamp(compactX,frame.width()-overlay.getWidth()):compactX;
+        int y=anchor!=null?anchor.y:afterLayout?clamp(compactY,frame.height()-overlay.getHeight()):compactY;
         if(pos.gravity!= (Gravity.TOP|Gravity.RIGHT)||x!=pos.x||y!=pos.y){
             pos.gravity=Gravity.TOP|Gravity.RIGHT;
             pos.x=x;pos.y=y;
@@ -586,7 +664,7 @@ public final class UsageService extends AccessibilityService {
     }
     @Override public void onConfigurationChanged(android.content.res.Configuration config){
         super.onConfigurationChanged(config);
-        if(overlay!=null){draggingCompact=false;rebuildOverlay();redraw();}
+        if(overlay!=null){draggingCompact=false;dockGap.setEmpty();rebuildOverlay();redraw();}
     }
     private TextView overlayButton(String label,Runnable action){
         TextView t=Fluid.text(this,label,15,QuotaUi.OVERLAY_INK,true);t.setGravity(Gravity.CENTER);t.setMinHeight(Fluid.dp(this,44));t.setOnClickListener(v->action.run());return t;
@@ -609,14 +687,15 @@ public final class UsageService extends AccessibilityService {
             compact.update(a,b,now,refreshing,justRead);
             if(warning){compact.footer.setVisibility(View.VISIBLE);compact.footer.setText(l.reset>now?"Limite · "+QuotaUi.operationalTime(l.reset,0,now):"Limite · verifica");compact.footer.setTextColor(QuotaUi.CRITICAL);}
             String spoken="Quota rimanente: 5 ore "+QuotaUi.percent(a,now)+", rinnovo "+QuotaUi.smallTimer(a,now)
-                +(QuotaUi.drop(a,now).isEmpty()?"":", ultimo calo "+QuotaUi.drop(a,now))+"; 7 giorni "+QuotaUi.percent(b,now)+", rinnovo "+QuotaUi.smallTimer(b,now)+(QuotaUi.drop(b,now).isEmpty()?"":", ultimo calo "+QuotaUi.drop(b,now))+". "+QuotaUi.shortStatus(a,b,now)+". Tocca per espandere. Trascina per spostare.";
+                +"; 7 giorni "+QuotaUi.percent(b,now)+", rinnovo "+QuotaUi.smallTimer(b,now)+". "+QuotaUi.shortStatus(a,b,now)+". Tocca per espandere. Trascina per spostare.";
             if(!android.text.TextUtils.equals(chip.getContentDescription(),spoken))chip.setContentDescription(spoken);
             if(BuildConfig.DEBUG&&!compactDeltaLogged&&(!QuotaUi.drop(a,now).isEmpty()||!QuotaUi.drop(b,now).isEmpty())){
                 QuotaUi.Compact checked=compact;
                 checked.view.postDelayed(()->{
                     if(compact==checked&&!compactDeltaLogged&&checked.layoutValid()
-                        &&(checked.shortDrop.isShown()||checked.weekDrop.isShown())){
-                        compactDeltaLogged=true;android.util.Log.i("MDOUsageLayout","compact_delta_layout_valid=true");
+                        &&android.text.TextUtils.equals(checked.shortValue.getText(),QuotaUi.percent(a,now))
+                        &&android.text.TextUtils.equals(checked.weekValue.getText(),QuotaUi.percent(b,now))){
+                        compactDeltaLogged=true;android.util.Log.i("MDOUsageLayout","compact_percent_update_valid=true");
                     }
                 },250);
             }
@@ -646,3 +725,4 @@ public final class UsageService extends AccessibilityService {
     @Override public void onDestroy(){shutdown();super.onDestroy();}
     private void shutdown(){serviceAlive=false;Diagnostics.disconnected();if(handler!=null)handler.removeCallbacksAndMessages(null);deactivate();}
 }
+

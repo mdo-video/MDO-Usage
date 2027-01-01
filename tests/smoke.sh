@@ -109,22 +109,41 @@ assert int(vals['quota_SHORT_reset'])>int(vals['quota_SHORT_seen'])
 assert int(vals['quota_WEEKLY_reset'])>int(vals['quota_WEEKLY_seen'])
 print('Synthetic quota page: both percentages and reset times persisted.')
 PYQUOTA
-# A second observed quota snapshot must persist a real drop and show it in the popup.
+# A second observed quota snapshot must refresh the visible remaining percentages.
 adb shell am start -S -W -n mdotest.usagefixture/.QuotaFixtureActivity --ei shortPercent 74 --ei weekPercent 64
 sleep 6
-adb logcat -d -s MDOUsageLayout:I '*:S' | grep -q 'compact_delta_layout_valid=true'
+adb logcat -d -s MDOUsageLayout:I '*:S' | grep -q 'compact_percent_update_valid=true'
 adb exec-out run-as it.mdovideo.usage cat shared_prefs/settings.xml > /tmp/usage-delta.xml
 python3 - <<'PYDELTA'
 import xml.etree.ElementTree as ET
 vals={e.attrib['name']:e.attrib.get('value') for e in ET.parse('/tmp/usage-delta.xml').getroot()}
 assert vals.get('quota_SHORT_left')=='74' and vals.get('quota_SHORT_drop')=='3', vals
 assert vals.get('quota_WEEKLY_left')=='64' and vals.get('quota_WEEKLY_drop')=='1', vals
-print('Observed percentage drops persisted; compact delta layout verified.')
+print('Updated percentages displayed without delta labels; quota readings persisted.')
 PYDELTA
 capture_popup delta
 # Independently verify the real window's geometry by screen pixels.
 popup_bounds() { adb exec-out screencap | python3 tests/popup_bounds.py; }
 read -r ax ay bx by sw sh < <(popup_bounds)
+read -r gapleft gapright rowcenter < <(adb logcat -d -s MDOFixtureDock:I '*:S' | awk '/MDOFixtureDock:/{print $(NF-2),$(NF-1),$NF}' | tail -1)
+python3 - "$ax" "$ay" "$bx" "$by" "$gapleft" "$gapright" "$rowcenter" <<'PYDOCK'
+import sys
+x,y,X,Y,L,R,C=map(int,sys.argv[1:])
+assert x>=L-3 and X<=R+3, (x,X,L,R)
+assert abs((x+X)/2-(L+R)/2)<=12 and abs((y+Y)/2-C)<=24, (x,y,X,Y,L,R,C)
+print('Default magnetic anchor centered in the real toolbar gap.')
+PYDOCK
+# Move slightly away from the anchor; release within its magnetic radius.
+anchorx=$(((ax+bx)/2)); anchory=$(((ay+by)/2))
+adb shell input swipe "$anchorx" "$anchory" $((anchorx+sw/28)) $((anchory+sh/65)) 500
+sleep 2
+read -r dx dy ex ey sw sh < <(popup_bounds)
+python3 - "$ax" "$ay" "$bx" "$by" "$dx" "$dy" "$ex" "$ey" <<'PYSNAP'
+import sys
+v=list(map(int,sys.argv[1:]))
+assert max(abs(x-y) for x,y in zip(v[:4],v[4:]))<=3, v
+print('Nearby drop snaps back to the toolbar anchor.')
+PYSNAP
 target_x=$((sw*28/100)); target_y=$((sh*72/100))
 adb shell input swipe $(((ax+bx)/2)) $(((ay+by)/2)) "$target_x" "$target_y" 550
 sleep 2
