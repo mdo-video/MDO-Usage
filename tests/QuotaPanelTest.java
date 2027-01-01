@@ -7,6 +7,13 @@ public class QuotaPanelTest {
     public static void main(String[] args){
         long now=Instant.parse("2027-01-01T10:00:00Z").toEpochMilli();
         ZoneId zone=ZoneId.of("Europe/Rome");
+        long today=Instant.parse("2027-01-01T19:01:00Z").toEpochMilli();
+        long weekly=Instant.parse("2027-01-08T00:16:00Z").toEpochMilli();
+        check(QuotaPanel.renewalClock(today,60_000L,now,zone).equals("↻ ≈20:01"),"today renewal clock");
+        check(QuotaPanel.renewalClock(weekly,60_000L,now,zone).equals("↻ ≈8 gen 01:16"),"Italian month and weekly renewal clock");
+        check(QuotaPanel.renewalClock(weekly,0,now,zone).equals("↻ 8 gen 01:16"),"exact renewal has no approximation");
+        check(QuotaPanel.renewalClock(weekly,86400_000L,now,zone).equals("↻ ≈8 gen"),"day precision must not invent hour");
+        check(QuotaPanel.renewalClock(now,0,now,zone).equals("—"),"expired reset not displayed");
         List<QuotaPanel.Line> it=Arrays.asList(l("Utilizzo",70),l("Limite di 5 ore",180),l("77% residuo",220),l("Si rinnova tra 2 ore e 10 minuti",260),l("Limite settimanale",410),l("35% utilizzato",450),l("Rinnovo il 4 gen alle 09:00",490));
         List<QuotaPanel.Reading> r=QuotaPanel.parse(it,false,0,800,now,zone);
         check(r.size()==2,"two quotas");

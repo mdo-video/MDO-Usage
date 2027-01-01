@@ -1,6 +1,7 @@
 package it.mdovideo.usage;
 
 import java.time.*;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.regex.*;
 
@@ -8,6 +9,17 @@ import java.util.regex.*;
  * No raw UI text is persisted. An ambiguous bare percentage is never assumed
  * to mean used or remaining. The account's quota is not inferred from sends. */
 final class QuotaPanel {
+    /** Local renewal date, with an explicit approximation marker for relative data. */
+    static String operationalTime(long reset,long precision,long now,ZoneId zone){
+        if(reset<=now)return "—";
+        ZonedDateTime t=Instant.ofEpochMilli(reset).atZone(zone), n=Instant.ofEpochMilli(now).atZone(zone);
+        String pattern=precision>=86400_000L?"d MMM":t.toLocalDate().equals(n.toLocalDate())?"HH:mm":"d MMM HH:mm";
+        return (precision>0?"≈":"")+t.format(DateTimeFormatter.ofPattern(pattern,Locale.ITALIAN));
+    }
+    static String renewalClock(long reset,long precision,long now,ZoneId zone){
+        String time=operationalTime(reset,precision,now,zone);
+        return "—".equals(time)?time:"↻ "+time;
+    }
     enum Period {
         SHORT("5 ore",5*3600_000L), WEEKLY("Settimanale",7*86400_000L);
         final String label; final long duration;

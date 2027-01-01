@@ -86,11 +86,10 @@ final class QuotaUi {
         return "Letta "+age(Math.min(a.seen,b.seen),now);
     }
     static String operationalTime(long reset,long precision,long now){
-        if(reset<=now)return "—";
-        ZoneId zone=ZoneId.systemDefault();
-        ZonedDateTime t=Instant.ofEpochMilli(reset).atZone(zone), n=Instant.ofEpochMilli(now).atZone(zone);
-        String pattern=precision>=86400_000L?"d/M":t.toLocalDate().equals(n.toLocalDate())?"HH:mm":"d/M HH:mm";
-        return (precision>0?"≈":"")+t.format(DateTimeFormatter.ofPattern(pattern,Locale.ITALIAN));
+        return QuotaPanel.operationalTime(reset,precision,now,ZoneId.systemDefault());
+    }
+    static String renewalClock(long reset,long precision,long now){
+        return QuotaPanel.renewalClock(reset,precision,now,ZoneId.systemDefault());
     }
     /** Two narrow, tappable rows; details remain in the expanded panel. */
     static final class Compact {
@@ -161,8 +160,8 @@ final class QuotaUi {
             shortDrop.setVisibility(!changed?View.GONE:ad.isEmpty()?View.INVISIBLE:View.VISIBLE);
             weekDrop.setVisibility(!changed?View.GONE:bd.isEmpty()?View.INVISIBLE:View.VISIBLE);
             shortValue.setTextColor(compactValueColor(c,a,now));weekValue.setTextColor(compactValueColor(c,b,now));
-            set(shortTimer,a==null?"—":operationalTime(a.reset,a.precision,now));
-            set(weekTimer,b==null?"—":operationalTime(b.reset,b.precision,now));
+            set(shortTimer,a==null?"—":renewalClock(a.reset,a.precision,now));
+            set(weekTimer,b==null?"—":renewalClock(b.reset,b.precision,now));
             String state=WebQuotaSync.state(c);
             boolean notice=!WebQuotaSync.enabled(c)||"LOGIN".equals(state)||"ERROR".equals(state);
             footer.setVisibility(notice?View.VISIBLE:View.GONE);

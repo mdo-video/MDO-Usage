@@ -63,29 +63,38 @@ echo 'Two-row popup: measured text fits and baselines align.'
 # Capture just the native test overlay, never user content. The unique solid
 # background makes the crop independent of screen resolution and placement.
 capture_popup() {
-  adb exec-out screencap -p > /tmp/mdo-popup-screen.png
+  adb exec-out screencap > /tmp/mdo-popup-screen.raw
   python3 - "$1" <<'PYSHOT'
-import sys, io, base64
-try:
-    from PIL import Image, ImageChops
-except ImportError:
-    print('Visual preview unavailable: Pillow not installed.')
+import sys, base64, struct, zlib, binascii
+# Android screencap uncompressed RGBA/RGBX; no third-party image library.
+raw=open('/tmp/mdo-popup-screen.raw','rb').read()
+if len(raw)<12:
+    print('Visual preview unavailable: empty capture.')
     raise SystemExit(0)
-im=Image.open('/tmp/mdo-popup-screen.png').convert('RGB')
-mask=ImageChops.difference(im,Image.new('RGB',im.size,(23,36,31))).convert('RGB')
-r,g,b=mask.split()
-match=ImageChops.lighter(ImageChops.lighter(r,g),b).point(lambda x:255 if x==0 else 0)
-bounds=match.getbbox()
-if not bounds:
+w,h,fmt=struct.unpack_from('<III',raw)
+if not (0<w<=8192 and 0<h<=8192 and fmt in (1,2) and len(raw)-w*h*4 in (12,16)):
+    print('Visual preview unavailable: unexpected raw format.')
+    raise SystemExit(0)
+pixels=raw[-w*h*4:]
+xs=[];ys=[]
+for y in range(h):
+    line=pixels[y*w*4:(y+1)*w*4]
+    for x in range(w):
+        if line[x*4:x*4+3]==bytes((23,36,31)):
+            xs.append(x);ys.append(y)
+if not xs:
     print('No solid popup pixels visible in screenshot.')
     raise SystemExit(0)
-x,y,X,Y=bounds
-crop=im.crop((max(0,x-3),max(0,y-3),min(im.width,X+3),min(im.height,Y+3)))
-if crop.width>im.width//2 or crop.height>im.height//4:
+x,y,X,Y=max(0,min(xs)-3),max(0,min(ys)-3),min(w,max(xs)+4),min(h,max(ys)+4)
+cw,ch=X-x,Y-y
+if cw>w//2 or ch>h//4:
     print('Popup crop not isolated.')
     raise SystemExit(0)
-buf=io.BytesIO();crop.save(buf,format='PNG')
-print('MDO_PREVIEW_'+sys.argv[1]+'='+base64.b64encode(buf.getvalue()).decode())
+def chunk(kind,data):
+    return struct.pack('!I',len(data))+kind+data+struct.pack('!I',binascii.crc32(kind+data)&0xffffffff)
+scan=b''.join(b'\0'+pixels[(j*w+x)*4:(j*w+X)*4] for j in range(y,Y))
+png=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('!IIBBBBB',cw,ch,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(scan))+chunk(b'IEND',b'')
+print('MDO_PREVIEW_'+sys.argv[1]+'='+base64.b64encode(png).decode())
 PYSHOT
 }
 capture_popup normal
