@@ -93,29 +93,39 @@ final class QuotaUi {
     }
     /** Two narrow, tappable rows; details remain in the expanded panel. */
     static final class Compact {
-        final LinearLayout view,columns;
-        final TextView title,footer;
+        final LinearLayout view;
         final TextView shortLabel,weekLabel,shortValue,weekValue,shortTimer,weekTimer;
-        Compact(Context c){
-            view=Fluid.col(c);columns=view;
-            title=Fluid.text(c,"",10,OVERLAY_MUTED,true);title.setVisibility(View.GONE);
+        final int width,height;
+        Compact(Context c,int maxWidth){
+            view=Fluid.col(c);
             shortLabel=Fluid.text(c,"5h",10,OVERLAY_MUTED,true);
             weekLabel=Fluid.text(c,"7g",10,OVERLAY_MUTED,true);
-            shortValue=Fluid.text(c,"—",14,OVERLAY_INK,true);
-            weekValue=Fluid.text(c,"—",14,OVERLAY_INK,true);
-            shortTimer=Fluid.text(c,"—",10,OVERLAY_MUTED,false);weekTimer=Fluid.text(c,"—",10,OVERLAY_MUTED,false);
+            shortValue=Fluid.text(c,"100%",14,OVERLAY_INK,true);
+            weekValue=Fluid.text(c,"100%",14,OVERLAY_INK,true);
+            shortTimer=Fluid.text(c,"",10,OVERLAY_MUTED,false);weekTimer=Fluid.text(c,"",10,OVERLAY_MUTED,false);
             addRow(c,shortLabel,shortValue,shortTimer,0);
             addRow(c,weekLabel,weekValue,weekTimer,2);
-            footer=Fluid.text(c,"",10,OVERLAY_MUTED,true);
-            footer.setVisibility(View.GONE);footer.setIncludeFontPadding(false);
-            Fluid.add(view,footer,2);
+            // Reserve the largest supported date/time string once. Quota values,
+            // dates, and notices must never change the external dimensions.
+            String longest=longestClock();
+            int measured=fitColumns(longest);
+            if(measured>maxWidth){
+                float scale=Math.max(.45f,(maxWidth-Fluid.dp(c,9))/(float)Math.max(1,measured-Fluid.dp(c,9)));
+                for(TextView t:new TextView[]{shortLabel,weekLabel,shortValue,weekValue,shortTimer,weekTimer})
+                    t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,t.getTextSize()*scale);
+                longest=longestClock();measured=fitColumns(longest);
+            }
+            width=measured;
+            shortTimer.setText(longest);weekTimer.setText(longest);
+            view.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
+            height=view.getMeasuredHeight();
+            shortValue.setText("—");weekValue.setText("—");shortTimer.setText("—");weekTimer.setText("—");
         }
         private void addRow(Context c,TextView label,TextView val,TextView clock,int top){
             LinearLayout row=Fluid.row(c);
             row.setGravity(Gravity.TOP|Gravity.START);
             row.setBaselineAligned(true);
-            // Natural text height and a shared baseline: labels must never ride
-            // above the numbers or overlap the rounded outline.
             for(TextView t:new TextView[]{label,val,clock}){
                 t.setIncludeFontPadding(false);
                 t.setSingleLine(true);
@@ -130,6 +140,15 @@ final class QuotaUi {
             }
             Fluid.add(view,row,top);
         }
+        private String longestClock(){
+            String longest="↻ ≈28 gen 23:59";
+            DateTimeFormatter f=DateTimeFormatter.ofPattern("d MMM HH:mm",Locale.ITALIAN);
+            for(int month=1;month<=12;month++){
+                String candidate="↻ ≈"+LocalDateTime.of(2028,month,28,23,59).format(f);
+                if(textWidth(shortTimer,candidate)>textWidth(shortTimer,longest))longest=candidate;
+            }
+            return longest;
+        }
         private int textWidth(TextView t,CharSequence value){
             return (int)Math.ceil(t.getPaint().measureText(value.toString()))+Fluid.dp(t.getContext(),1);
         }
@@ -138,30 +157,26 @@ final class QuotaUi {
             if(reserve!=null)width=Math.max(width,textWidth(a,reserve));
             for(TextView t:new TextView[]{a,b}){
                 android.view.ViewGroup.LayoutParams lp=t.getLayoutParams();
-                if(lp.width!=width){lp.width=width;t.setLayoutParams(lp);}
+                lp.width=width;t.setLayoutParams(lp);
             }
             return width;
         }
-        private void fitColumns(){
-            int w=sharedWidth(shortLabel,weekLabel,null)+sharedWidth(shortValue,weekValue,"100%")
-                +sharedWidth(shortTimer,weekTimer,null)+Fluid.dp(view.getContext(),9);
-            // Status can wrap within the counter but cannot make it wider.
-            if(footer.getMaxWidth()!=w)footer.setMaxWidth(w);
+        private int fitColumns(String longest){
+            return sharedWidth(shortLabel,weekLabel,null)+sharedWidth(shortValue,weekValue,"100%")
+                +sharedWidth(shortTimer,weekTimer,longest)+Fluid.dp(view.getContext(),9);
         }
-        void update(UsageStore.Quota a,UsageStore.Quota b,long now,boolean refreshing,boolean confirmed){
+        void update(UsageStore.Quota a,UsageStore.Quota b,long now,boolean refreshing,boolean warning){
             Context c=view.getContext();
             set(shortValue,percent(a,now));set(weekValue,percent(b,now));
             shortValue.setTextColor(compactValueColor(c,a,now));weekValue.setTextColor(compactValueColor(c,b,now));
             set(shortTimer,a==null?"—":renewalClock(a.reset,a.precision,now));
             set(weekTimer,b==null?"—":renewalClock(b.reset,b.precision,now));
             String state=WebQuotaSync.state(c);
-            boolean notice=!WebQuotaSync.enabled(c)||"LOGIN".equals(state)||"ERROR".equals(state);
-            footer.setVisibility(notice?View.VISIBLE:View.GONE);
-            set(footer,WebQuotaSync.label(c,true));
-            footer.setTextColor(LOW);
-            fitColumns();
-            shortTimer.setTextColor(refreshing?LOW:OVERLAY_MUTED);
-            weekTimer.setTextColor(refreshing?LOW:OVERLAY_MUTED);
+            boolean needsAttention=refreshing||!WebQuotaSync.enabled(c)||"LOGIN".equals(state)||"ERROR".equals(state);
+            int timerColor=warning?CRITICAL:needsAttention?LOW:OVERLAY_MUTED;
+            shortTimer.setTextColor(timerColor);weekTimer.setTextColor(timerColor);
+            // Full status and limit details remain in the expanded panel and
+            // notification. No third row appears/disappears in the compact view.
         }
         private int compactValueColor(Context c,UsageStore.Quota q,long now){
             int color=valueColor(c,q,now,true);
@@ -175,8 +190,7 @@ final class QuotaUi {
         private void set(TextView view,String text){if(!android.text.TextUtils.equals(view.getText(),text))view.setText(text);}
         boolean layoutValid(){
             if(!view.isShown()||view.getWidth()==0)return false;
-            for(TextView t:new TextView[]{shortLabel,weekLabel,shortValue,weekValue,shortTimer,weekTimer,footer}){
-                if(t.getVisibility()!=View.VISIBLE)continue;
+            for(TextView t:new TextView[]{shortLabel,weekLabel,shortValue,weekValue,shortTimer,weekTimer}){
                 android.text.Layout l=t.getLayout();
                 if(l==null||l.getLineCount()==0||t.getWidth()==0)return false;
                 for(int i=0;i<l.getLineCount();i++)if(l.getEllipsisCount(i)!=0||l.getLineWidth(i)>t.getWidth()-t.getPaddingLeft()-t.getPaddingRight()+1)return false;

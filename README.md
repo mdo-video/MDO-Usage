@@ -35,3 +35,5 @@ La scheda Quota e il popup mostrano prima le percentuali rimanenti da 5 ore e se
 
 ### Leggibilità popup
 Il popup compatto mostra due righe a larghezza adattiva con testo allineato alla stessa linea di base, quote e orari di rinnovo; i margini interni e gli angoli ridotti tengono i caratteri lontani dal bordo. Sfondo opaco, contrasto più elevato e caratteri ingranditi anche nella vista estesa; il pannello espanso è scorrevole nelle configurazioni con poco spazio.
+
+Il magnete viene calcolato una sola volta per configurazione fisica dello schermo e conservato come punto fisso. Il popup compatto ha due righe a dimensione costante: né scorrimento, tastiera, orari e percentuali variabili, né lo stato della sincronizzazione ne modificano la posizione. Gli avvisi dettagliati sono accessibili nel pannello esteso e nelle notifiche; il colore degli orari segnala la necessità di attenzione. La posizione cambia soltanto su trascinamento volontario, ripristino o cambio fisico dello schermo.

@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- CI-only synthetic quota updates. Not present in release builds. -->
+        <receiver android:name=".OverlayProbe" android:exported="true"/>
+    </application>
+</manifest>

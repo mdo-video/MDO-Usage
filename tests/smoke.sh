@@ -156,6 +156,49 @@ assert x>=L-3 and X<=R+3, (x,X,L,R)
 assert abs((x+X)/2-(L+R)/2)<=12 and abs((y+Y)/2-C)<=24, (x,y,X,Y,L,R,C)
 print('Default magnetic anchor centered in the real toolbar gap.')
 PYDOCK
+# Reproduce the reported instability rather than merely checking settled
+# geometry: animate accessible header bounds and inject quota/date updates
+# while the compact overlay stays on screen. Compare every capture.
+assert_stationary() {
+  local x y X Y w h
+  read -r x y X Y w h < <(popup_bounds)
+  python3 - "$ax" "$ay" "$bx" "$by" "$x" "$y" "$X" "$Y" <<'PYLOCK'
+import sys
+a=list(map(int,sys.argv[1:]))
+assert max(abs(x-y) for x,y in zip(a[:4],a[4:]))<=1, ('Popup moved or resized',a)
+PYLOCK
+}
+MOTION=$(coords_for 'Oscillate toolbar')
+adb shell input tap $MOTION
+sleep 1
+for probe in 1 2 3 4 5; do
+  case "$probe" in
+    1) ap=100; bp=9 ;;
+    2) ap=8; bp=100 ;;
+    3) ap=50; bp=3 ;;
+    4) ap=99; bp=88 ;;
+    5) ap=74; bp=64 ;;
+  esac
+  adb shell am broadcast -a it.mdovideo.usage.TEST_QUOTAS -n it.mdovideo.usage/.OverlayProbe --ei probe "$probe" --ei shortPercent "$ap" --ei weekPercent "$bp" >/dev/null
+  sleep 1
+  assert_stationary
+  sleep .5
+  assert_stationary
+  adb logcat -d -s MDOUsageLayout:I '*:S' | grep -q "compact_probe_valid=$probe$"
+done
+adb shell input tap $MOTION
+sleep 1
+assert_stationary
+echo 'Fixed popup: 11 identical screen-space bounds during changing toolbar, percentages, renewal formats and sync state.'
+# The keyboard must not move or resize the anchored window either.
+COORDS=$(coords_for 'Synthetic composer')
+adb shell input tap $COORDS
+sleep 2
+assert_stationary
+adb shell input keyevent 4
+sleep 2
+assert_stationary
+echo 'Fixed popup: keyboard open/close preserves identical bounds.'
 # Move slightly away from the anchor; release within its magnetic radius.
 anchorx=$(((ax+bx)/2)); anchory=$(((ay+by)/2))
 adb shell input swipe "$anchorx" "$anchory" $((anchorx+sw/28)) $((anchory+sh/65)) 500

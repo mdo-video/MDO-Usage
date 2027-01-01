@@ -25,6 +25,7 @@ public final class UsageService extends AccessibilityService {
     private QuotaUi.Compact compact;
     private QuotaUi.Tile quotaShort,quotaWeek;
     private boolean compactLayoutLogged,compactDeltaLogged;
+    private int debugProbeLogged;
     private long refreshUntil,confirmedUntil;
     private WindowManager.LayoutParams pos;
     private boolean expanded,active,limitVisible,chatSurface;
@@ -32,7 +33,11 @@ public final class UsageService extends AccessibilityService {
     private int overlayRevision;
     // The compact anchor is independent of the expanded window position.
     // X is the distance from the right edge, as in previous versions.
-    private int compactX,compactY;
+    private int compactX,compactY,magnetX,magnetY;
+    private static final int ANCHOR_VERSION=2;
+    private String anchorGeometry="";
+    private long lastTargetRootAt;
+    private boolean otherApplicationVisible;
     private boolean draggingCompact,docked;
     private final Rect dockGap=new Rect();
     private boolean serviceAlive;
@@ -198,26 +203,40 @@ public final class UsageService extends AccessibilityService {
         return p!=null && p.isInteractive() && (k==null||!k.isKeyguardLocked());
     }
     private AccessibilityNodeInfo chatRoot(){
+        otherApplicationVisible=false;
         AccessibilityNodeInfo root=getRootInActiveWindow();
         if(root!=null){
             if(CHAT.contentEquals(root.getPackageName()==null?"":root.getPackageName()))return root;
             root.recycle();
         }
-        // In some Android/IME combinations the active root is the keyboard or
-        // accessibility overlay. Only accept an active/focused application window.
-        AccessibilityNodeInfo found=null;
+        // A keyboard or accessibility window can temporarily be active.
+        // Keep the target application underneath it, but never a background
+        // target behind another focused/active application.
+        AccessibilityNodeInfo found=null,fallback=null;
         for(AccessibilityWindowInfo w:getWindows()){
             try{
-                if(found==null&&w.getType()==AccessibilityWindowInfo.TYPE_APPLICATION&&(w.isActive()||w.isFocused())){
-                    AccessibilityNodeInfo candidate=w.getRoot();
-                    if(candidate!=null){
-                        if(CHAT.contentEquals(candidate.getPackageName()==null?"":candidate.getPackageName()))found=candidate;
-                        else candidate.recycle();
-                    }
+                if(w.getType()!=AccessibilityWindowInfo.TYPE_APPLICATION)continue;
+                AccessibilityNodeInfo candidate=w.getRoot();
+                if(candidate==null)continue;
+                boolean target=CHAT.contentEquals(candidate.getPackageName()==null?"":candidate.getPackageName());
+                if(target){
+                    if((w.isActive()||w.isFocused())&&found==null)found=candidate;
+                    else if(fallback==null)fallback=candidate;else candidate.recycle();
+                }else{
+                    if(w.isActive()||w.isFocused())otherApplicationVisible=true;
+                    candidate.recycle();
                 }
             }finally{w.recycle();}
         }
-        return found;
+        if(found!=null){
+            if(fallback!=null)fallback.recycle();
+            return found;
+        }
+        if(otherApplicationVisible){
+            if(fallback!=null)fallback.recycle();
+            return null;
+        }
+        return fallback;
     }
     private void safeScan(){
         try{scan();}catch(RuntimeException e){
@@ -235,7 +254,14 @@ public final class UsageService extends AccessibilityService {
             Diagnostics.reason("schermo non interattivo");deactivate();return;
         }
         AccessibilityNodeInfo root=chatRoot();
-        if(root==null){Diagnostics.reason("nessuna finestra ChatGPT attiva");Diagnostics.missing();deactivate();return;}
+        if(root==null){
+            Diagnostics.reason("nessuna finestra ChatGPT attiva");Diagnostics.missing();
+            // Do not blink during a short accessibility-tree handover. An
+            // actual foreground app switch still hides immediately.
+            if(active&&!otherApplicationVisible&&SystemClock.elapsedRealtime()-lastTargetRootAt<1800L)return;
+            deactivate();return;
+        }
+        lastTargetRootAt=SystemClock.elapsedRealtime();
         try{
             long now=SystemClock.elapsedRealtime();
             if(active && previousTick>0)store.activity(now-previousTick);
@@ -253,15 +279,15 @@ public final class UsageService extends AccessibilityService {
             boolean hasChat=!result.composer.isEmpty() || result.chatHeader();
             if(blocked)chatEvidenceAt=0;
             else if(hasChat)chatEvidenceAt=now;
-            boolean inChat=!blocked&&(hasChat||(chatSurface&&now-chatEvidenceAt<650L));
+            boolean inChat=!blocked&&(hasChat||(chatSurface&&now-chatEvidenceAt<2200L));
             if(!inChat&&chatSurface){
                 detector.resetWindow();lastComposer.setEmpty();composerAt=0;lastComposerLength=-1;
             }
             chatSurface=inChat;
             if(inChat){
-                // Keep the last real toolbar gap across a brief missing node
-                // during an animation instead of jumping to a fallback anchor.
-                updateHeaderDock(result);
+                // The toolbar is sampled only before creating the popup.
+                // Neither scroll animations nor response updates can move it.
+                if(overlay==null)updateHeaderDock(result);
                 if(store.prefs.getBoolean("overlay",true))showOverlay();else hideOverlay();
             }else{
                 dockGap.setEmpty();hideOverlay();
@@ -301,7 +327,6 @@ public final class UsageService extends AccessibilityService {
             }
             limitVisible=result.limit;
             redraw();
-            if(docked&&!expanded&&!draggingCompact)clampPopupAfterLayout();
         }finally{root.recycle();}
     }
     private static final class Scan{
@@ -528,7 +553,7 @@ public final class UsageService extends AccessibilityService {
     }
     private void deactivate(){
         if(active)WebQuotaSync.responseUnavailable(this);
-        active=false;chatSurface=false;chatEvidenceAt=0;limitVisible=false;previousTick=0;modelAt=0;model=Signals.Model.UNKNOWN;
+        active=false;chatSurface=false;chatEvidenceAt=0;lastTargetRootAt=0;limitVisible=false;previousTick=0;modelAt=0;model=Signals.Model.UNKNOWN;
         detector.resetWindow();lastComposer.setEmpty();lastBounds.setEmpty();dockGap.setEmpty();composerAt=0;lastComposerLength=-1;hideOverlay();
     }
     private void notifyLimit(Signals.Model m,long reset){
@@ -551,14 +576,18 @@ public final class UsageService extends AccessibilityService {
         overlay.setElevation(Fluid.dp(this,8));
         pos=new WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT,WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,PixelFormat.TRANSLUCENT);
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                |WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,PixelFormat.TRANSLUCENT);
+        pos.softInputMode=WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING;
+        if(Build.VERSION.SDK_INT>=30){
+            pos.setFitInsetsTypes(0);
+            pos.layoutInDisplayCutoutMode=WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        }
         compactX=store.prefs.getInt("overlay_x",Fluid.dp(this,10));
         compactY=store.prefs.getInt("overlay_y",Fluid.dp(this,68));
         docked=store.prefs.getBoolean("overlay_docked",true);
         draggingCompact=false;
-        overlay.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
-            if(r-l!=or-ol||b-t!=ob-ot)clampPopupAfterLayout();
-        });
+        anchorGeometry=store.prefs.getString("overlay_geometry","");
         rebuildOverlay();
         overlay.setAlpha(0f);
         try{wm.addView(overlay,pos);Diagnostics.popup(true);redraw();settleOverlay(++overlayRevision,0,null);}
@@ -576,7 +605,7 @@ public final class UsageService extends AccessibilityService {
             Fluid.add(header,Fluid.text(this,"ChatGPT e Codex · ultimo dato letto",13,QuotaUi.OVERLAY_MUTED,false),2);
             chip=header;
         }else{
-            compact=new QuotaUi.Compact(this);
+            compact=new QuotaUi.Compact(this,Math.max(1,popupFrame().width()-2*pad));
             chip=compact.view;
         }
         chip.setMinimumHeight(Fluid.dp(this,expanded?40:0));
@@ -592,13 +621,13 @@ public final class UsageService extends AccessibilityService {
                     Rect frame=popupFrame();
                     compactX=clamp(sx-Math.round(dx),frame.width()-overlay.getWidth());
                     compactY=clamp(sy+Math.round(dy),frame.height()-overlay.getHeight());
-                    placeCompact(false);
+                    placeCompact();
                 }
             }
             @Override public boolean onTouch(View v,MotionEvent e){
                 switch(e.getActionMasked()){
                     case MotionEvent.ACTION_DOWN:
-                        x=e.getRawX();y=e.getRawY();sx=pos.x;sy=pos.y;moved=false;
+                        x=e.getRawX();y=e.getRawY();sx=compactX;sy=compactY;moved=false;
                         draggingCompact=!panelExpanded;return true;
                     case MotionEvent.ACTION_MOVE:
                         dragTo(e);
@@ -651,18 +680,19 @@ public final class UsageService extends AccessibilityService {
             scroller.setFillViewport(false);scroller.addView(body,new ScrollView.LayoutParams(-1,-2));
             overlay.addView(scroller,new LinearLayout.LayoutParams(-1,-2));
             pos.width=Math.max(1,Math.min(Fluid.dp(this,320),popupFrame().width()-Fluid.dp(this,20)));
+            pos.height=WindowManager.LayoutParams.WRAP_CONTENT;
             // WindowManager centers the measured panel within the available frame.
             pos.gravity=Gravity.CENTER;
             pos.x=0;pos.y=0;
         }else{
-            pos.width=WindowManager.LayoutParams.WRAP_CONTENT;
-            pos.gravity=Gravity.TOP|Gravity.RIGHT;
-            pos.x=compactX;pos.y=compactY;
+            pos.width=compact.width+overlay.getPaddingLeft()+overlay.getPaddingRight();
+            pos.height=compact.height+overlay.getPaddingTop()+overlay.getPaddingBottom();
+            loadOrCreateAnchor();
+            setCompactLayoutParams();
         }
         if(overlay.isAttachedToWindow()){
             try{wm.updateViewLayout(overlay,pos);}catch(RuntimeException ignored){}
         }
-        clampPopupAfterLayout();
     }
     private void setExpanded(boolean value){
         if(overlay==null||expanded==value)return;
@@ -681,7 +711,6 @@ public final class UsageService extends AccessibilityService {
         if(current==null)return;
         current.postDelayed(()->{
             if(overlay!=current||overlayRevision!=revision||!current.isAttachedToWindow())return;
-            if(!expanded&&!draggingCompact)placeCompact(true);
             int[] xy=new int[2];current.getLocationOnScreen(xy);
             Rect actual=new Rect(xy[0],xy[1],xy[0]+current.getWidth(),xy[1]+current.getHeight());
             boolean measured=!actual.isEmpty(),stable=measured&&actual.equals(previous);
@@ -703,79 +732,101 @@ public final class UsageService extends AccessibilityService {
         },attempt==0?55L:40L);
     }
     private void saveCompactPosition(){
-        store.prefs.edit().putInt("overlay_x",compactX).putInt("overlay_y",compactY).putBoolean("overlay_docked",docked).apply();
+        store.prefs.edit().putInt("overlay_x",compactX).putInt("overlay_y",compactY)
+            .putBoolean("overlay_docked",docked).putInt("overlay_anchor_version",ANCHOR_VERSION)
+            .putString("overlay_geometry",anchorGeometry).putInt("overlay_magnet_x",magnetX)
+            .putInt("overlay_magnet_y",magnetY).apply();
     }
     private static int clamp(int value,int max){return Math.max(0,Math.min(value,Math.max(0,max)));}
-    /** Use the available display frame, not hardcoded status/navigation bar heights. */
-    private Rect popupFrame(){
-        Rect frame=new Rect();
-        if(overlay!=null&&overlay.isAttachedToWindow()){
-            overlay.getWindowVisibleDisplayFrame(frame);
-            if(frame.width()>0&&frame.height()>0)return frame;
-        }
-        if(Build.VERSION.SDK_INT>=30){
-            WindowMetrics metrics=wm.getCurrentWindowMetrics();
-            frame.set(metrics.getBounds());
-            android.graphics.Insets insets=metrics.getWindowInsets().getInsetsIgnoringVisibility(
-                WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
-            frame.inset(insets.left,insets.top,insets.right,insets.bottom);
-            if(frame.width()>0&&frame.height()>0)return frame;
-        }
-        android.util.DisplayMetrics metrics=getResources().getDisplayMetrics();
+    /** Physical display coordinates independent of the keyboard and app content. */
+    private Rect displayFrame(){
+        if(Build.VERSION.SDK_INT>=30)return new Rect(wm.getCurrentWindowMetrics().getBounds());
+        android.util.DisplayMetrics metrics=new android.util.DisplayMetrics();
+        wm.getDefaultDisplay().getRealMetrics(metrics);
         return new Rect(0,0,metrics.widthPixels,metrics.heightPixels);
     }
-    /** The magnet uses only header control geometry, never chat content. */
+    private Rect popupFrame(){
+        Rect frame=displayFrame();
+        if(Build.VERSION.SDK_INT>=30){
+            android.graphics.Insets insets=wm.getCurrentWindowMetrics().getWindowInsets().getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+            frame.inset(insets.left,insets.top,insets.right,insets.bottom);
+        }else{
+            int id=getResources().getIdentifier("status_bar_height","dimen","android");
+            if(id!=0)frame.top+=getResources().getDimensionPixelSize(id);
+            int nav=getResources().getIdentifier("navigation_bar_height","dimen","android");
+            if(nav!=0)frame.bottom-=getResources().getDimensionPixelSize(nav);
+        }
+        return frame.isEmpty()?displayFrame():frame;
+    }
+    private String geometrySignature(){
+        Rect full=displayFrame(),safe=popupFrame();
+        return full.toShortString()+safe.toShortString()+"/"+getResources().getDisplayMetrics().densityDpi
+            +"/"+getResources().getConfiguration().fontScale;
+    }
+    /** The magnet is a stationary target, sampled once per physical display configuration. */
     private Point dockPosition(Rect frame,int width,int height){
         int cx,cy;
         if(!dockGap.isEmpty()){
             cx=dockGap.centerX();cy=dockGap.centerY();
-            // At a large accessibility font size, don't obstruct the controls.
             if(width>dockGap.width()-Fluid.dp(this,8)){
                 cx=frame.centerX();cy=dockGap.bottom+Fluid.dp(this,5)+height/2;
             }
         }else{
-            // A conservative fallback for screens that expose no toolbar nodes.
             cx=frame.left+Math.round(frame.width()*.43f);
             cy=frame.top+Fluid.dp(this,52);
         }
         return new Point(clamp(frame.right-cx-width/2,frame.width()-width),
                 clamp(cy-frame.top-height/2,frame.height()-height));
     }
+    private void loadOrCreateAnchor(){
+        Rect frame=popupFrame();
+        String geometry=geometrySignature();
+        boolean stored=store.prefs.getInt("overlay_anchor_version",0)==ANCHOR_VERSION
+            &&geometry.equals(store.prefs.getString("overlay_geometry",""))
+            &&store.prefs.contains("overlay_magnet_x")&&store.prefs.contains("overlay_magnet_y")
+            &&store.prefs.contains("overlay_x")&&store.prefs.contains("overlay_y");
+        if(stored){
+            magnetX=store.prefs.getInt("overlay_magnet_x",0);
+            magnetY=store.prefs.getInt("overlay_magnet_y",0);
+        }else{
+            Point anchor=dockPosition(frame,pos.width,pos.height);
+            magnetX=anchor.x;magnetY=anchor.y;
+            if(docked){compactX=magnetX;compactY=magnetY;}
+        }
+        magnetX=clamp(magnetX,frame.width()-pos.width);magnetY=clamp(magnetY,frame.height()-pos.height);
+        compactX=clamp(compactX,frame.width()-pos.width);compactY=clamp(compactY,frame.height()-pos.height);
+        anchorGeometry=geometry;
+        saveCompactPosition();
+    }
     private void finishCompactDrag(){
         if(overlay==null||expanded)return;
-        Point anchor=dockPosition(popupFrame(),overlay.getWidth(),overlay.getHeight());
         int radius=Fluid.dp(this,36);
-        docked=Math.abs(compactX-anchor.x)<=radius&&Math.abs(compactY-anchor.y)<=radius;
-        saveCompactPosition();
-        placeCompact(true);
+        docked=Math.abs(compactX-magnetX)<=radius&&Math.abs(compactY-magnetY)<=radius;
+        if(docked){compactX=magnetX;compactY=magnetY;}
+        saveCompactPosition();placeCompact();
     }
-    private void placeCompact(boolean afterLayout){
+    private void setCompactLayoutParams(){
+        // Layout is relative to the whole display (not resizing app/IME insets).
+        Rect frame=popupFrame(),display=displayFrame();
+        pos.gravity=Gravity.TOP|Gravity.RIGHT;
+        pos.x=display.right-frame.right+compactX;
+        pos.y=frame.top-display.top+compactY;
+    }
+    private void placeCompact(){
         if(overlay==null||expanded||pos==null)return;
-        Rect frame=popupFrame();
-        Point anchor=docked&&!draggingCompact?dockPosition(frame,overlay.getWidth(),overlay.getHeight()):null;
-        int x=anchor!=null?anchor.x:afterLayout?clamp(compactX,frame.width()-overlay.getWidth()):compactX;
-        int y=anchor!=null?anchor.y:afterLayout?clamp(compactY,frame.height()-overlay.getHeight()):compactY;
-        if(pos.gravity!= (Gravity.TOP|Gravity.RIGHT)||x!=pos.x||y!=pos.y){
-            pos.gravity=Gravity.TOP|Gravity.RIGHT;
-            pos.x=x;pos.y=y;
-            if(overlay.isAttachedToWindow())try{wm.updateViewLayout(overlay,pos);}catch(RuntimeException ignored){}
-        }
-    }
-    private void clampPopupAfterLayout(){
-        LinearLayout current=overlay;
-        if(current==null)return;
-        current.post(()->{
-            if(overlay!=current||!current.isAttachedToWindow()||draggingCompact||expanded)return;
-            // Do not overwrite the saved anchor if a temporary size/inset change
-            // requires clamping. The original spot returns when it fits again.
-            placeCompact(true);
-        });
+        int oldX=pos.x,oldY=pos.y,oldGravity=pos.gravity;
+        setCompactLayoutParams();
+        if((oldX!=pos.x||oldY!=pos.y||oldGravity!=pos.gravity)&&overlay.isAttachedToWindow())
+            try{wm.updateViewLayout(overlay,pos);}catch(RuntimeException ignored){}
     }
     @Override public void onConfigurationChanged(android.content.res.Configuration config){
         super.onConfigurationChanged(config);
-        if(overlay!=null){
-            draggingCompact=false;dockGap.setEmpty();overlay.animate().cancel();overlay.setAlpha(0f);
-            rebuildOverlay();redraw();settleOverlay(++overlayRevision,0,null);
+        if(overlay!=null&&!geometrySignature().equals(anchorGeometry)){
+            // Physical rotation/density/font changes are the sole automatic
+            // reason to reconstruct the compact window. Sample the new toolbar
+            // on the next scan. Keyboard and streaming changes do not qualify.
+            dockGap.setEmpty();hideOverlay();queueScan();
         }
     }
     private TextView overlayButton(String label,Runnable action){
@@ -794,13 +845,28 @@ public final class UsageService extends AccessibilityService {
         UsageStore.Limit l=store.latestLimit();
         boolean warning=l!=null && l.active(now);
         UsageStore.Quota a=store.quota(QuotaPanel.Period.SHORT),b=store.quota(QuotaPanel.Period.WEEKLY);
-        boolean refreshing=WebQuotaSync.busy(), justRead=confirmedUntil>elapsed;
+        boolean refreshing=WebQuotaSync.busy();
         if(compact!=null){
-            compact.update(a,b,now,refreshing,justRead);
-            if(warning){compact.footer.setVisibility(View.VISIBLE);compact.footer.setText(l.reset>now?"Limite · "+QuotaUi.operationalTime(l.reset,0,now):"Limite · verifica");compact.footer.setTextColor(QuotaUi.CRITICAL);}
+            compact.update(a,b,now,refreshing,warning);
             String spoken="Quota rimanente: 5 ore "+QuotaUi.percent(a,now)+", rinnovo "+QuotaUi.smallTimer(a,now)
-                +"; 7 giorni "+QuotaUi.percent(b,now)+", rinnovo "+QuotaUi.smallTimer(b,now)+". "+QuotaUi.shortStatus(a,b,now)+". Tocca per espandere. Trascina per spostare.";
+                +"; 7 giorni "+QuotaUi.percent(b,now)+", rinnovo "+QuotaUi.smallTimer(b,now)+". "+QuotaUi.shortStatus(a,b,now)+". "+WebQuotaSync.label(this,true)+(warning?". Limite rilevato.":"")+". Tocca per espandere. Trascina per spostare.";
             if(!android.text.TextUtils.equals(chip.getContentDescription(),spoken))chip.setContentDescription(spoken);
+            if(BuildConfig.DEBUG){
+                int probe=store.prefs.getInt("debug_overlay_probe",0);
+                if(probe>0&&probe!=debugProbeLogged){
+                    QuotaUi.Compact checked=compact;
+                    checked.view.postDelayed(()->{
+                        if(compact==checked&&probe!=debugProbeLogged&&store.prefs.getInt("debug_overlay_probe",0)==probe
+                            &&a!=null&&b!=null&&checked.layoutValid()&&checked.view.getWidth()==checked.width
+                            &&android.text.TextUtils.equals(checked.shortValue.getText(),QuotaUi.percent(a,now))
+                            &&android.text.TextUtils.equals(checked.weekValue.getText(),QuotaUi.percent(b,now))
+                            &&android.text.TextUtils.equals(checked.shortTimer.getText(),QuotaUi.renewalClock(a.reset,a.precision,now))
+                            &&android.text.TextUtils.equals(checked.weekTimer.getText(),QuotaUi.renewalClock(b.reset,b.precision,now))){
+                            debugProbeLogged=probe;android.util.Log.i("MDOUsageLayout","compact_probe_valid="+probe);
+                        }
+                    },180);
+                }
+            }
             if(BuildConfig.DEBUG&&!compactDeltaLogged&&(!QuotaUi.drop(a,now).isEmpty()||!QuotaUi.drop(b,now).isEmpty())){
                 QuotaUi.Compact checked=compact;
                 checked.view.postDelayed(()->{

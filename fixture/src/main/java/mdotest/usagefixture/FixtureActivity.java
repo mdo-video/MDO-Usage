@@ -30,6 +30,30 @@ public class FixtureActivity extends Activity {
             android.util.Log.i("MDOFixtureDock",(a[0]+left.getWidth())+" "+v[0]+" "+(a[1]+left.getHeight()/2));
         });
         Button model=new Button(this);model.setAllCaps(false);model.setText("GPT test Thinking");l.addView(model);
+        Button motion=control("Oscillate toolbar","Oscillate toolbar");
+        l.addView(motion,new LinearLayout.LayoutParams(-1,dp(48)));
+        Handler motionHandler=new Handler(Looper.getMainLooper());
+        final boolean[] moving={false};
+        Runnable changeToolbar=new Runnable(){
+            int phase;
+            public void run(){
+                if(!moving[0])return;
+                phase++;
+                row.setTranslationY(dp(phase%2==0?0:18));
+                left.getLayoutParams().width=dp(phase%2==0?48:64);left.requestLayout();
+                voice.getLayoutParams().width=dp(phase%2==0?56:90);voice.requestLayout();
+                motionHandler.postDelayed(this,350);
+            }
+        };
+        motion.setOnClickListener(v->{
+            moving[0]=!moving[0];
+            if(moving[0])motionHandler.post(changeToolbar);
+            else{
+                motionHandler.removeCallbacks(changeToolbar);row.setTranslationY(0);
+                left.getLayoutParams().width=dp(48);left.requestLayout();
+                voice.getLayoutParams().width=dp(56);voice.requestLayout();
+            }
+        });
         TextView test=new TextView(this);test.setText("Synthetic accessibility test fixture");test.setGravity(Gravity.CENTER);
         l.addView(test,new LinearLayout.LayoutParams(-1,0,1));
         Button send=new Button(this);send.setAllCaps(false);send.setText("Send message");

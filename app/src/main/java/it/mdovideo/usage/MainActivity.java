@@ -238,7 +238,7 @@ public final class MainActivity extends Activity {
             .setNegativeButton("Annulla",null).setPositiveButton("Disconnetti",(d,w)->{WebQuotaSync.disconnect(this);render();}).show()),8);
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
             Fluid.add(controls,button("Consenti notifiche",false,()->requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},11)),8);
-        Fluid.add(controls,button("Ripristina posizione popup",false,()->{store.prefs.edit().remove("overlay_x").remove("overlay_y").apply();Toast.makeText(this,"Posizione ripristinata al prossimo accesso a ChatGPT",Toast.LENGTH_SHORT).show();}),8);
+        Fluid.add(controls,button("Ripristina posizione popup",false,()->{store.prefs.edit().remove("overlay_x").remove("overlay_y").remove("overlay_geometry").remove("overlay_anchor_version").remove("overlay_magnet_x").remove("overlay_magnet_y").putBoolean("overlay_docked",true).apply();Toast.makeText(this,"Posizione ripristinata al prossimo accesso a ChatGPT",Toast.LENGTH_SHORT).show();}),8);
         Fluid.add(controls,button("Apri ChatGPT",true,()->{
             Intent i=getPackageManager().getLaunchIntentForPackage(UsageService.CHAT);
             if(i!=null)startActivity(i);else Toast.makeText(this,"App ChatGPT non installata",Toast.LENGTH_SHORT).show();
