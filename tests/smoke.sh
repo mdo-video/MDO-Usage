@@ -4,6 +4,9 @@ adb shell settings put global hide_error_dialogs 1 || true
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -r fixture/build/outputs/apk/debug/fixture-debug.apk
 adb shell am start -W -n it.mdovideo.usage/.MainActivity
+# Reproduce the reported device-dependent displacement before the service
+# first attaches. The debug build adds 24dp down and 7dp left.
+adb shell am broadcast -a it.mdovideo.usage.TEST_ORIGIN -n it.mdovideo.usage/.OverlayProbe >/dev/null
 adb shell settings put secure enabled_accessibility_services it.mdovideo.usage/it.mdovideo.usage.UsageService
 adb shell settings put secure accessibility_enabled 1
 sleep 3
@@ -153,9 +156,10 @@ python3 - "$ax" "$ay" "$bx" "$by" "$gapleft" "$gapright" "$rowcenter" <<'PYDOCK'
 import sys
 x,y,X,Y,L,R,C=map(int,sys.argv[1:])
 assert x>=L-3 and X<=R+3, (x,X,L,R)
-assert abs((x+X)/2-(L+R)/2)<=12 and abs((y+Y)/2-C)<=24, (x,y,X,Y,L,R,C)
-print('Default magnetic anchor centered in the real toolbar gap.')
+assert abs((x+X)/2-(L+R)/2)<=3 and abs((y+Y)/2-C)<=3, (x,y,X,Y,L,R,C)
+print('Default magnetic anchor aligned to toolbar center within 3 pixels despite injected ROM offset.')
 PYDOCK
+adb logcat -d -s MDOUsageLayout:I '*:S' | grep -q 'compact_origin_calibrated'
 # Reproduce the reported instability rather than merely checking settled
 # geometry: animate accessible header bounds and inject quota/date updates
 # while the compact overlay stays on screen. Compare every capture.

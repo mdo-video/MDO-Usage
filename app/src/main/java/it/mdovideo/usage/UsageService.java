@@ -34,7 +34,10 @@ public final class UsageService extends AccessibilityService {
     // The compact anchor is independent of the expanded window position.
     // X is the distance from the right edge, as in previous versions.
     private int compactX,compactY,magnetX,magnetY;
-    private static final int ANCHOR_VERSION=2;
+    private static final int ANCHOR_VERSION=3;
+    // Some ROMs apply a system-bar offset to accessibility windows even when
+    // requested coordinates are in screen space. Calibrate only while hidden.
+    private int compactCorrectionX,compactCorrectionY;
     private String anchorGeometry="";
     private long lastTargetRootAt;
     private boolean otherApplicationVisible;
@@ -387,15 +390,20 @@ public final class UsageService extends AccessibilityService {
         }
         if(l==null||r==null)return;
         int rowY=(l.r.centerY()+r.r.centerY())/2;
-        int left=l.r.right,right=r.r.left,top=Math.min(l.r.top,r.r.top),bottom=Math.max(l.r.bottom,r.r.bottom);
+        int left=l.r.right,right=r.r.left;
         // Include both right-hand controls and any enclosing clickable group.
         for(HeaderControl a:s.headerLeft)if(Math.abs(a.r.centerY()-rowY)<=tolerance&&a.r.right<right){
-            left=Math.max(left,a.r.right);top=Math.min(top,a.r.top);bottom=Math.max(bottom,a.r.bottom);
+            left=Math.max(left,a.r.right);
         }
         for(HeaderControl b:s.headerRight)if(Math.abs(b.r.centerY()-rowY)<=tolerance&&b.r.left>left){
-            right=Math.min(right,b.r.left);top=Math.min(top,b.r.top);bottom=Math.max(bottom,b.r.bottom);
+            right=Math.min(right,b.r.left);
         }
-        if(right-left>=Fluid.dp(this,45))dockGap.set(left,top,right,bottom);
+        if(right-left>=Fluid.dp(this,45)){
+            // Preserve the centerline of the selected toolbar pair. The union
+            // of adjacent nodes can include taller/offset accessibility bounds.
+            int halfHeight=Math.max(l.r.height(),r.r.height())/2;
+            dockGap.set(left,rowY-halfHeight,right,rowY+halfHeight);
+        }
     }
     private boolean isControl(AccessibilityNodeInfo n){
         if(editor(n))return false;
@@ -587,6 +595,7 @@ public final class UsageService extends AccessibilityService {
         compactY=store.prefs.getInt("overlay_y",Fluid.dp(this,68));
         docked=store.prefs.getBoolean("overlay_docked",true);
         draggingCompact=false;
+        compactCorrectionX=0;compactCorrectionY=0;
         anchorGeometry=store.prefs.getString("overlay_geometry","");
         rebuildOverlay();
         overlay.setAlpha(0f);
@@ -714,15 +723,31 @@ public final class UsageService extends AccessibilityService {
             int[] xy=new int[2];current.getLocationOnScreen(xy);
             Rect actual=new Rect(xy[0],xy[1],xy[0]+current.getWidth(),xy[1]+current.getHeight());
             boolean measured=!actual.isEmpty(),stable=measured&&actual.equals(previous);
-            if(expanded&&measured&&stable&&attempt<5){
+            if(measured&&stable&&attempt<6){
                 Rect frame=popupFrame();
-                int dx=frame.centerX()-actual.centerX(),dy=frame.centerY()-actual.centerY();
-                // Respect the actual safe screen area if the window manager's
-                // default center is offset by asymmetric system insets.
-                if(Math.abs(dx)>Fluid.dp(this,3)||Math.abs(dy)>Fluid.dp(this,3)){
-                    pos.x+=dx;pos.y+=dy;
-                    try{wm.updateViewLayout(current,pos);}catch(RuntimeException ignored){}
-                    settleOverlay(revision,attempt+1,null);return;
+                if(expanded){
+                    int dx=frame.centerX()-actual.centerX(),dy=frame.centerY()-actual.centerY();
+                    if(Math.abs(dx)>Fluid.dp(this,3)||Math.abs(dy)>Fluid.dp(this,3)){
+                        pos.x+=dx;pos.y+=dy;
+                        try{wm.updateViewLayout(current,pos);}catch(RuntimeException ignored){}
+                        settleOverlay(revision,attempt+1,null);return;
+                    }
+                }else if(actual.width()==pos.width&&actual.height()==pos.height){
+                    // Validate the actual on-screen rectangle rather than
+                    // assuming every Android window manager uses the same
+                    // origin. Do this before revealing; never chase a moving
+                    // toolbar or repeatedly adjust a visible popup.
+                    int wantedLeft=frame.right-compactX-pos.width;
+                    int wantedTop=frame.top+compactY;
+                    int dx=wantedLeft-actual.left,dy=wantedTop-actual.top;
+                    if(Math.abs(dx)>1||Math.abs(dy)>1){
+                        compactCorrectionX-=dx; // RIGHT gravity: positive x moves left.
+                        compactCorrectionY+=dy;
+                        setCompactLayoutParams();
+                        try{wm.updateViewLayout(current,pos);}catch(RuntimeException ignored){}
+                        if(BuildConfig.DEBUG)android.util.Log.i("MDOUsageLayout","compact_origin_calibrated");
+                        settleOverlay(revision,attempt+1,null);return;
+                    }
                 }
             }
             if((!stable||attempt<2)&&attempt<7){
@@ -810,8 +835,14 @@ public final class UsageService extends AccessibilityService {
         // Layout is relative to the whole display (not resizing app/IME insets).
         Rect frame=popupFrame(),display=displayFrame();
         pos.gravity=Gravity.TOP|Gravity.RIGHT;
-        pos.x=display.right-frame.right+compactX;
-        pos.y=frame.top-display.top+compactY;
+        pos.x=display.right-frame.right+compactX+compactCorrectionX;
+        pos.y=frame.top-display.top+compactY+compactCorrectionY;
+        // Test a real WindowManager layout with artificial ROM-style offsets.
+        // This path is compiled out of the signed production APK.
+        if(BuildConfig.DEBUG&&store.prefs.getBoolean("debug_overlay_origin",false)){
+            pos.x+=Fluid.dp(this,7);
+            pos.y+=Fluid.dp(this,24);
+        }
     }
     private void placeCompact(){
         if(overlay==null||expanded||pos==null)return;

@@ -7,6 +7,10 @@ import android.content.Intent;
 /** Debug-only synthetic data injection including dates of different lengths. */
 public final class OverlayProbe extends BroadcastReceiver {
     @Override public void onReceive(Context c,Intent i){
+        if("it.mdovideo.usage.TEST_ORIGIN".equals(i.getAction())){
+            UsageStore.get(c).prefs.edit().putBoolean("debug_overlay_origin",true).apply();
+            return;
+        }
         if(!"it.mdovideo.usage.TEST_QUOTAS".equals(i.getAction()))return;
         int a=i.getIntExtra("shortPercent",74),b=i.getIntExtra("weekPercent",64);
         int id=i.getIntExtra("probe",0);
