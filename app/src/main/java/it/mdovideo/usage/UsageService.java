@@ -19,10 +19,9 @@ public final class UsageService extends AccessibilityService {
     private UsageStore store;
     private WindowManager wm;
     private LinearLayout overlay;
-    private TextView chip,sub,status;
-    private LinearLayout quotaCards;
-    private TextView quotaShort,quotaWeek;
-    private android.widget.ProgressBar barShort,barWeek;
+    private TextView chip,status,refreshButton;
+    private QuotaUi.Tile quotaShort,quotaWeek;
+    private long refreshUntil,confirmedUntil;
     private WindowManager.LayoutParams pos;
     private boolean expanded,active,limitVisible;
     private boolean serviceAlive;
@@ -240,6 +239,15 @@ public final class UsageService extends AccessibilityService {
                     :java.util.Collections.emptyList();
             for(QuotaPanel.Reading reading:readings)store.saveQuota(reading,wall);
             if(result.quotaHeader&&result.composer.isEmpty())Diagnostics.quota(readings.size());
+            if(refreshUntil>now&&!readings.isEmpty()){
+                // Confirmation requires a visible, successful reading of both
+                // periods, not a notification or a cached number.
+                boolean shortRead=false,weekRead=false;
+                for(QuotaPanel.Reading reading:readings)if(reading.left>=0){
+                    if(reading.period==QuotaPanel.Period.SHORT)shortRead=true;else weekRead=true;
+                }
+                if(shortRead&&weekRead){refreshUntil=0;confirmedUntil=now+4500;}
+            }
             model=result.model; modelAt=now;
             Diagnostics.scan(!result.composer.isEmpty(),result.send,result.stop,result.nodes,result.visible,result.editors,result.controls,result.webViews,root.getChildCount());
             if(!result.composer.isEmpty()){
@@ -394,13 +402,15 @@ public final class UsageService extends AccessibilityService {
         pos.y=store.prefs.getInt("overlay_y",Fluid.dp(this,68));
         rebuildOverlay();
         try{wm.addView(overlay,pos);Diagnostics.popup(true);redraw();}
-        catch(RuntimeException e){Diagnostics.failure("popup",e);Diagnostics.popup(false);overlay=null;chip=null;sub=null;status=null;}
+        catch(RuntimeException e){Diagnostics.failure("popup",e);Diagnostics.popup(false);overlay=null;chip=null;status=null;refreshButton=null;quotaShort=null;quotaWeek=null;}
     }
     private void rebuildOverlay(){
         if(overlay==null)return;
         overlay.removeAllViews();
         chip=Fluid.text(this,"",14,Fluid.GREEN,true);
-        chip.setSingleLine(true);chip.setGravity(Gravity.CENTER_VERTICAL);
+        chip.setMaxLines(2);chip.setEllipsize(android.text.TextUtils.TruncateAt.END);chip.setGravity(Gravity.CENTER_VERTICAL);
+        chip.setMinHeight(Fluid.dp(this,36));
+        chip.setMaxWidth(Math.max(Fluid.dp(this,120),getResources().getDisplayMetrics().widthPixels-Fluid.dp(this,46)));
         chip.setContentDescription("MDO Usage, tocca per espandere. Trascina per spostare.");
         chip.setOnTouchListener(new View.OnTouchListener(){
             float x,y;int sx,sy;boolean moved;
@@ -424,55 +434,91 @@ public final class UsageService extends AccessibilityService {
             }
         });
         chip.setOnClickListener(v->{expanded=!expanded;rebuildOverlay();redraw();});
-        overlay.addView(chip,new LinearLayout.LayoutParams(-2,Fluid.dp(this,36)));
-        sub=null;status=null;quotaCards=null;quotaShort=null;quotaWeek=null;barShort=null;barWeek=null;
+        overlay.addView(chip,new LinearLayout.LayoutParams(-2,-2));
+        status=null;refreshButton=null;quotaShort=null;quotaWeek=null;
         if(expanded){
-            quotaCards=Fluid.col(this);
-            quotaShort=Fluid.text(this,"",13,0xFFF0FFF7,true);
-            quotaWeek=Fluid.text(this,"",13,0xFFF0FFF7,true);
-            barShort=QuotaUi.bar(this);barWeek=QuotaUi.bar(this);
-            Fluid.add(quotaCards,quotaShort,5);Fluid.add(quotaCards,barShort,3);
-            Fluid.add(quotaCards,quotaWeek,8);Fluid.add(quotaCards,barWeek,3);
-            Fluid.add(overlay,quotaCards,2);
-            sub=Fluid.text(this,"",14,0xFFF0FFF7,false);
+            LinearLayout body=Fluid.col(this);
+            quotaShort=new QuotaUi.Tile(this,QuotaPanel.Period.SHORT,true);
+            quotaWeek=new QuotaUi.Tile(this,QuotaPanel.Period.WEEKLY,true);
+            Fluid.add(body,quotaShort.view,4);
+            View separator=new View(this);separator.setBackgroundColor(0xFF41554B);
+            LinearLayout.LayoutParams sep=new LinearLayout.LayoutParams(-1,Fluid.dp(this,1));sep.topMargin=Fluid.dp(this,10);body.addView(separator,sep);
+            Fluid.add(body,quotaWeek.view,9);
             status=Fluid.text(this,"",12,0xFFC0D6CA,false);
-            Fluid.add(overlay,sub,5);Fluid.add(overlay,status,6);
+            Fluid.add(body,status,8);
+            refreshButton=overlayButton("Aggiorna quota",this::beginQuotaRefresh);
+            refreshButton.setBackground(Fluid.rounded(this,0xFF38594A,13));
+            Fluid.add(body,refreshButton,8);
             LinearLayout actions=Fluid.row(this);
-            TextView dash=overlayButton("Statistiche",()->startActivity(new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
+            TextView dash=overlayButton("Apri app",()->startActivity(new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
             actions.addView(dash,new LinearLayout.LayoutParams(0,Fluid.dp(this,40),1));
             TextView hide=overlayButton("Riduci",()->{expanded=false;rebuildOverlay();redraw();});
             actions.addView(hide,new LinearLayout.LayoutParams(0,Fluid.dp(this,40),1));
-            Fluid.add(overlay,actions,6);
-            pos.width=Math.min(Fluid.dp(this,315),getResources().getDisplayMetrics().widthPixels-Fluid.dp(this,24));
+            Fluid.add(body,actions,3);
+            // Keep the entire popup usable on small displays/landscape.
+            int available=getResources().getDisplayMetrics().heightPixels-Fluid.dp(this,120);
+            if(available<Fluid.dp(this,395)){
+                ScrollView scroller=new ScrollView(this);
+                scroller.setFillViewport(false);scroller.addView(body,new ScrollView.LayoutParams(-1,-2));
+                overlay.addView(scroller,new LinearLayout.LayoutParams(-1,Math.max(Fluid.dp(this,120),available)));
+            }else Fluid.add(overlay,body,0);
+            pos.width=Math.min(Fluid.dp(this,310),getResources().getDisplayMetrics().widthPixels-Fluid.dp(this,24));
         }else pos.width=WindowManager.LayoutParams.WRAP_CONTENT;
         if(overlay.isAttachedToWindow()){
-            // When expanding near the left/bottom edge, keep the controls reachable.
-            pos.x=Math.max(0,Math.min(pos.x,getResources().getDisplayMetrics().widthPixels-Fluid.dp(this,expanded?250:130)));
-            pos.y=Math.max(0,Math.min(pos.y,getResources().getDisplayMetrics().heightPixels-Fluid.dp(this,expanded?260:70)));
             try{wm.updateViewLayout(overlay,pos);}catch(RuntimeException ignored){}
         }
+        clampPopupAfterLayout();
+    }
+    private void clampPopupAfterLayout(){
+        LinearLayout current=overlay;
+        if(current==null)return;
+        current.post(()->{
+            if(overlay!=current||!current.isAttachedToWindow())return;
+            int maxX=Math.max(0,getResources().getDisplayMetrics().widthPixels-current.getWidth());
+            int maxY=Math.max(0,getResources().getDisplayMetrics().heightPixels-current.getHeight()-Fluid.dp(this,32));
+            int x=Math.max(0,Math.min(pos.x,maxX)),y=Math.max(0,Math.min(pos.y,maxY));
+            if(x!=pos.x||y!=pos.y){pos.x=x;pos.y=y;try{wm.updateViewLayout(current,pos);}catch(RuntimeException ignored){}}
+        });
     }
     private TextView overlayButton(String label,Runnable action){
-        TextView t=Fluid.text(this,label,13,Fluid.GREEN,true);t.setGravity(Gravity.CENTER);t.setOnClickListener(v->action.run());return t;
+        TextView t=Fluid.text(this,label,13,Fluid.GREEN,true);t.setGravity(Gravity.CENTER);t.setMinHeight(Fluid.dp(this,38));t.setOnClickListener(v->action.run());return t;
+    }
+    private void beginQuotaRefresh(){
+        long n=SystemClock.elapsedRealtime();
+        if(refreshUntil>n){refreshUntil=0;redraw();return;}
+        refreshUntil=n+150_000;confirmedUntil=0;
+        expanded=false;rebuildOverlay();redraw();
+        Toast.makeText(this,"In ChatGPT: Impostazioni → Utilizzo e limiti",Toast.LENGTH_LONG).show();
     }
     private void redraw(){
         if(chip==null||overlay==null)return;
-        UsageStore.Stats s=store.stats(1);
+        long now=System.currentTimeMillis(),elapsed=SystemClock.elapsedRealtime();
         UsageStore.Limit l=store.latestLimit();
-        long now=System.currentTimeMillis();boolean warning=l!=null && l.active(now);
+        boolean warning=l!=null && l.active(now);
         UsageStore.Quota a=store.quota(QuotaPanel.Period.SHORT),b=store.quota(QuotaPanel.Period.WEEKLY);
         UsageStore.Quota low=QuotaUi.lowest(a,b,now);
-        String compact=low==null?(a!=null||b!=null?"Quota da aggiornare":s.total()+" invii"):low.period.label+" · "+low.left+"% letto"+(low.reset>now?" · "+QuotaUi.compactCountdown(low,now):"");
-        chip.setText((warning?"◉  ":"●  ")+(expanded?"MDO Usage":compact));
-        chip.setTextColor(warning||(low!=null&&low.left<=20)?Fluid.AMBER:Fluid.GREEN);
-        if(quotaShort!=null)QuotaUi.fill(quotaShort,barShort,QuotaPanel.Period.SHORT,a,now);
-        if(quotaWeek!=null)QuotaUi.fill(quotaWeek,barWeek,QuotaPanel.Period.WEEKLY,b,now);
-        if(sub!=null)sub.setText(s.total()+" invii oggi · Instant "+s.instant+"   •   Avanzati  "+s.advanced()+"\nAuto / incerto  "+(s.auto+s.unknown)+"   •   "+Fluid.duration(s.millis)+"\nModello: "+model.label);
-        if(status!=null)status.setText(warning ? "Possibile limite rilevato\n"+(l.reset>now?"Ripristino: "+Fluid.countdown(l.reset,now):"Orario di ripristino non disponibile"):(a==null&&b==null?"Apri Impostazioni → Utilizzo e limiti per leggere la quota.":"Quota: ultimo dato letto da Utilizzo e limiti; non in tempo reale."));
+        boolean refreshing=refreshUntil>elapsed, justRead=confirmedUntil>elapsed;
+        String first=expanded?"Quota disponibile":refreshing?"Aggiornamento quota":justRead?"Quota aggiornata":QuotaUi.compactTop(a,b,now);
+        String second=expanded?"ChatGPT e Codex · ultimo dato letto":refreshing?"Apri Impostazioni → Utilizzo e limiti":justRead?QuotaUi.compactTop(a,b,now):QuotaUi.compactBottom(a,b,now);
+        String full=first+"\n"+second;
+        android.text.SpannableString styled=new android.text.SpannableString(full);
+        styled.setSpan(new android.text.style.RelativeSizeSpan(.78f),first.length()+1,full.length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        styled.setSpan(new android.text.style.ForegroundColorSpan(0xFFC0D6CA),first.length()+1,full.length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        // Keep the text stable when scans do not change the display.
+        if(!android.text.TextUtils.equals(chip.getText(),full)){chip.setText(styled);clampPopupAfterLayout();}
+        chip.setTextColor(warning?Fluid.AMBER:low==null||QuotaUi.stale(low,now)?0xFFD8E5DE:QuotaUi.valueColor(this,low,now,true));
+        chip.setContentDescription(full+". Tocca per espandere. Trascina per spostare.");
+        if(quotaShort!=null)quotaShort.update(a,now);
+        if(quotaWeek!=null)quotaWeek.update(b,now);
+        if(refreshButton!=null)refreshButton.setText(refreshing?"Annulla aggiornamento":"Aggiorna quota  ↻");
+        if(status!=null)status.setText(warning ? "Possibile limite rilevato"+(l.reset>now?" · "+Fluid.countdown(l.reset,now):"")
+            :refreshing?"Lascia aperta la schermata Utilizzo e limiti."
+            :a==null&&b==null?"Apri Utilizzo e limiti per leggere i valori reali."
+            :QuotaUi.freshness(a,b,now)+" · non in tempo reale");
     }
     private void hideOverlay(){
         if(overlay!=null){try{wm.removeViewImmediate(overlay);}catch(RuntimeException ignored){}}
-        overlay=null;chip=null;sub=null;status=null;quotaCards=null;quotaShort=null;quotaWeek=null;barShort=null;barWeek=null;expanded=false;Diagnostics.popup(false);
+        overlay=null;chip=null;status=null;refreshButton=null;quotaShort=null;quotaWeek=null;expanded=false;Diagnostics.popup(false);
     }
     @Override public void onInterrupt(){deactivate();}
     @Override public boolean onUnbind(Intent i){shutdown();return super.onUnbind(i);}

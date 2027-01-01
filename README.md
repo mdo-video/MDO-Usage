@@ -29,3 +29,6 @@ Aggiornamenti: firma centrale nello Store MDO tramite recupero isolato della chi
 
 ### Diagnostica del servizio
 La schermata Utilizzo distingue il permesso Android concesso dal servizio effettivamente collegato e responsivo. In caso di servizio non attivo, Riattiva servizio apre le impostazioni di Accessibilità; Android richiede che sia l’utente a disattivare e riattivare il servizio. La diagnostica include cicli di controllo, stato del popup ed errori tecnici senza contenuti.
+
+### Interfaccia quota-first
+La scheda Quota e il popup mostrano prima le percentuali rimanenti da 5 ore e settimanale, le barre di disponibilità e il rinnovo. La scheda Attività contiene invece i soli invii osservati su questo dispositivo. Il popup non sostituisce percentuali sconosciute con invii. Aggiorna quota mostra una guida compatta dentro ChatGPT; quando legge entrambe le quote conferma l’aggiornamento. I valori sono istantanee: dopo 15 minuti o dopo un nuovo invio potenzialmente a consumo vengono evidenziati come da aggiornare (senza cambiare arbitrariamente i numeri).

@@ -30,6 +30,11 @@ public class QuotaPanelTest {
         check(r.size()==2&&r.get(0).left==74&&r.get(1).left==96,"real Italian visible labels");
         check(r.get(0).reset==now+4*3600_000L&&r.get(0).precision==3600_000L,"coarse hours");
         check(r.get(1).reset==now+7*86400_000L&&r.get(1).precision==86400_000L,"coarse days");
+        List<QuotaPanel.Line> merged=Arrays.asList(l("Utilizzo e limiti",80),
+            l("Limite di utilizzo di 5 ore, 74% rimanente, Si reimposta Tra 4 h",230),
+            l("Limite di utilizzo settimanale, 96% rimanente, Si reimposta Tra 7 gg",440));
+        r=QuotaPanel.parse(merged,false,0,1000,now,zone);
+        check(r.size()==2&&r.get(0).left==74&&r.get(1).left==96,"merged accessibility descriptions");
         System.out.println("QuotaPanelTest: OK");
     }
 }

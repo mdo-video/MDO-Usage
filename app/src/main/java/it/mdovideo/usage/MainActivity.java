@@ -18,21 +18,20 @@ public final class MainActivity extends Activity {
     private LinearLayout content;
     private ScrollView scroll;
     private int period=1;
-    private boolean settings=false;
+    private boolean settings=false,activityPage=false;
     private final Handler healthHandler=new Handler(Looper.getMainLooper());
     private String lastHealth="";
-    private final TextView[] quotaDetails=new TextView[2];
-    private final ProgressBar[] quotaBars=new ProgressBar[2];
+    private final QuotaUi.Tile[] quotaTiles=new QuotaUi.Tile[2];
     private String healthKey(){return access()+":"+store.prefs.getBoolean("enabled",true)+":"+Diagnostics.health();}
     private final Runnable healthRefresh=new Runnable(){
         public void run(){
             String h=healthKey();
             if(!h.equals(lastHealth)){render();}
-            else if(!settings){
+            else if(!settings&&!activityPage){
                 long n=System.currentTimeMillis();
                 for(QuotaPanel.Period p:QuotaPanel.Period.values()){
                     int i=p.ordinal();
-                    if(quotaDetails[i]!=null)QuotaUi.fill(quotaDetails[i],quotaBars[i],p,store.quota(p),n);
+                    if(quotaTiles[i]!=null)quotaTiles[i].update(store.quota(p),n);
                 }
             }
             healthHandler.postDelayed(this,1500);
@@ -41,12 +40,12 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
         store=UsageStore.get(this);
-        if(b!=null){period=b.getInt("period",1);settings=b.getBoolean("settings");}
+        if(b!=null){period=b.getInt("period",1);settings=b.getBoolean("settings");activityPage=b.getBoolean("activityPage");}
         render();
     }
     @Override protected void onResume(){super.onResume();if(store!=null){render();healthHandler.removeCallbacks(healthRefresh);healthHandler.postDelayed(healthRefresh,1500);}}
     @Override protected void onPause(){healthHandler.removeCallbacks(healthRefresh);super.onPause();}
-    @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);state.putInt("period",period);state.putBoolean("settings",settings);}
+    @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);state.putInt("period",period);state.putBoolean("settings",settings);state.putBoolean("activityPage",activityPage);}
     private boolean access(){
         String enabled=Settings.Secure.getString(getContentResolver(),Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
         if(enabled==null)return false;
@@ -70,7 +69,7 @@ public final class MainActivity extends Activity {
     }
     private void render(){
         lastHealth=healthKey();
-        java.util.Arrays.fill(quotaDetails,null);java.util.Arrays.fill(quotaBars,null);
+        java.util.Arrays.fill(quotaTiles,null);
         int y=scroll==null?0:scroll.getScrollY();
         getWindow().setStatusBarColor(Fluid.bg(this));getWindow().setNavigationBarColor(Fluid.bg(this));
         getWindow().getDecorView().setSystemUiVisibility(Fluid.dark(this)?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
@@ -87,12 +86,24 @@ public final class MainActivity extends Activity {
         scroll.addView(content,new ScrollView.LayoutParams(-1,-2));root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout nav=Fluid.row(this);nav.setPadding(Fluid.dp(this,18),Fluid.dp(this,8),Fluid.dp(this,18),Fluid.dp(this,10));
         nav.setBackgroundColor(Fluid.bg(this));
-        addWeighted(nav,button("Utilizzo",!settings,()->{settings=false;render();}));
-        addWeighted(nav,button("Impostazioni",settings,()->{settings=true;render();}));
+        addWeighted(nav,navButton("Quota",!settings&&!activityPage,()->navigate(false,false)));
+        addWeighted(nav,navButton("Attività",!settings&&activityPage,()->navigate(false,true)));
+        addWeighted(nav,navButton("Impostazioni",settings,()->navigate(true,false)));
         root.addView(nav,new LinearLayout.LayoutParams(-1,-2));
         setContentView(root);root.requestApplyInsets();
-        if(settings)renderSettings();else renderHome();
+        if(settings)renderSettings();else if(activityPage)renderActivity();else renderHome();
         if(y>0)scroll.post(()->scroll.scrollTo(0,y));
+    }
+    private TextView navButton(String label,boolean selected,Runnable action){
+        TextView t=button(label,selected,action);
+        t.setTextSize(13);t.setSingleLine(true);
+        t.setPadding(Fluid.dp(this,5),Fluid.dp(this,8),Fluid.dp(this,5),Fluid.dp(this,8));
+        return t;
+    }
+    private void navigate(boolean toSettings,boolean toActivity){
+        settings=toSettings;activityPage=toActivity;
+        if(scroll!=null)scroll.scrollTo(0,0);
+        render();
     }
     private void addWeighted(LinearLayout row,View v){
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,-2,1);p.setMargins(Fluid.dp(this,3),0,Fluid.dp(this,3),0);row.addView(v,p);
@@ -100,12 +111,12 @@ public final class MainActivity extends Activity {
     private void renderHome(){
         LinearLayout top=Fluid.row(this);
         TextView header=title("MDO Usage",29);top.addView(header,new LinearLayout.LayoutParams(0,-2,1));
-        TextView refresh=button("↻",false,this::render);refresh.setContentDescription("Aggiorna statistiche");top.addView(refresh,new LinearLayout.LayoutParams(Fluid.dp(this,48),-2));
         content.addView(top);
-        Fluid.add(content,note("Utilizzo di ChatGPT · rilevato su questo dispositivo"),3);
         boolean permission=access(),configured=store.prefs.getBoolean("enabled",true);
         boolean enabled=permission&&configured&&Diagnostics.live();
-        LinearLayout monitor=card();
+        boolean statusIssue=!enabled||!store.prefs.getBoolean("overlay",true);
+        LinearLayout monitor=statusIssue?card():Fluid.col(this);
+        if(!statusIssue)Fluid.add(content,monitor,8);
         String label=!permission?"Accessibilità non autorizzata":!configured?"Monitoraggio in pausa":!Diagnostics.live()?"Servizio Android non attivo":"Monitoraggio attivo";
         Fluid.add(monitor,Fluid.text(this,(enabled?"●  ":"○  ")+label,16,enabled?Fluid.accent(this):Fluid.muted(this),true),0);
         if(!enabled){
@@ -115,15 +126,51 @@ public final class MainActivity extends Activity {
             Fluid.add(monitor,note("Popup disattivato nelle impostazioni."),6);
             Fluid.add(monitor,button("Mostra popup",false,()->{store.prefs.edit().putBoolean("overlay",true).apply();render();}),8);
         }
+        LinearLayout quota=card();
+        Fluid.add(quota,title("Quota disponibile",23),0);
+        Fluid.add(quota,note("ChatGPT e Codex · ultimo dato letto"),3);
+        long quotaNow=System.currentTimeMillis();
+        for(QuotaPanel.Period p:QuotaPanel.Period.values()){
+            QuotaUi.Tile tile=new QuotaUi.Tile(this,p,false);
+            quotaTiles[p.ordinal()]=tile;
+            if(p==QuotaPanel.Period.WEEKLY){
+                View line=new View(this);line.setBackgroundColor(Fluid.dark(this)?0xFF40504A:0xFFE0E8E2);
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,Fluid.dp(this,1));
+                lp.topMargin=Fluid.dp(this,13);quota.addView(line,lp);
+            }
+            Fluid.add(quota,tile.view,12);
+            tile.update(store.quota(p),quotaNow);
+        }
+        Fluid.add(quota,button("Aggiorna quota",true,this::quotaHelp),16);
+        Fluid.add(quota,note("Apri Utilizzo e limiti in ChatGPT per leggere le percentuali reali. Il rinnovo può essere indicativo."),8);
+        LinearLayout about=card();
+        Fluid.add(about,title("Come funziona il consumo",18),0);
+        Fluid.add(about,note("Le chat di testo Instant non consumano la quota condivisa. Modelli avanzati e attività più complesse possono consumarne quantità diverse."),6);
+        UsageStore.Limit l=store.latestLimit();
+        long now=System.currentTimeMillis();
+        if(l!=null){
+            LinearLayout limit=card();
+            Fluid.add(limit,title("Avviso di limite",20),0);
+            Fluid.add(limit,Fluid.text(this,l.active(now)?"Possibile limite rilevato":"Ultimo avviso rilevato",17,Fluid.dark(this)?Fluid.AMBER:0xFF975A10,true),8);
+            Fluid.add(limit,note(l.model.label+" · "+java.time.Instant.ofEpochMilli(l.time).atZone(java.time.ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("dd MMM, HH:mm",Locale.ITALIAN))),5);
+            Fluid.add(limit,title(l.reset==0?"Ripristino non indicato":Fluid.countdown(l.reset,now),19),6);
+            Fluid.add(limit,note("Invii osservati di questo tipo oggi all’avviso: "+l.count),4);
+            int[] obs=store.observations(l.model);
+            if(obs[0]>=2)Fluid.add(limit,note("Osservazioni storiche: "+obs[1]+"–"+obs[2]+" invii giornalieri locali ("+obs[0]+" avvisi). Non rappresentano la quota."),6);
+        }
+    }
+    private void renderActivity(){
+        Fluid.add(content,title("Attività",29),0);
+        Fluid.add(content,note("Statistiche di questo telefono, non consumo della quota."),3);
         LinearLayout segmented=Fluid.row(this);segmented.setPadding(0,Fluid.dp(this,13),0,0);
         String[] labels={"Oggi","7 giorni","30 giorni"};int[] values={1,7,30};
         for(int i=0;i<values.length;i++){final int value=values[i];addWeighted(segmented,button(labels[i],period==value,()->{period=value;render();}));}
         content.addView(segmented);
         UsageStore.Stats s=store.stats(period);
         LinearLayout primary=card();
-        Fluid.add(primary,note("Invii rilevati"),0);
-        Fluid.add(primary,title(""+s.total(),55),0);
-        Fluid.add(primary,note("Conteggio locale, non un contatore ufficiale OpenAI"),-2);
+        Fluid.add(primary,note("Invii osservati"),0);
+        Fluid.add(primary,title(""+s.total(),36),0);
+        Fluid.add(primary,note("Numero di richieste rilevate, non crediti o percentuali"),-2);
         LinearLayout grid=Fluid.row(this);
         grid.addView(metric("Instant",""+s.instant),new LinearLayout.LayoutParams(0,-2,1));
         grid.addView(metric("Avanzati",""+s.advanced()),new LinearLayout.LayoutParams(0,-2,1));
@@ -134,33 +181,6 @@ public final class MainActivity extends Activity {
         Fluid.add(primary,grid2,12);
         Fluid.add(primary,note("Thinking "+s.thinking+" · Pro "+s.pro+" · Auto "+s.auto+" · Non identificati "+s.unknown),12);
         if(s.manual>0)Fluid.add(primary,note(s.manual+" invii aggiunti manualmente"),4);
-        LinearLayout quota=card();
-        Fluid.add(quota,title("Quota ChatGPT e Codex",20),0);
-        long quotaNow=System.currentTimeMillis();
-        for(QuotaPanel.Period p:QuotaPanel.Period.values()){
-            TextView detail=Fluid.text(this,"",15,Fluid.ink(this),true);
-            ProgressBar bar=QuotaUi.bar(this);
-            quotaDetails[p.ordinal()]=detail;quotaBars[p.ordinal()]=bar;
-            Fluid.add(quota,detail,12);Fluid.add(quota,bar,3);
-            QuotaUi.fill(detail,bar,p,store.quota(p),quotaNow);
-        }
-        Fluid.add(quota,note("Ultimi valori letti dalla schermata Utilizzo di ChatGPT. Non vengono ricalcolati dagli invii; dopo il rinnovo occorre aggiornarli."),10);
-        Fluid.add(quota,button("Aggiorna quota",true,this::quotaHelp),10);
-        LinearLayout limit=card();
-        Fluid.add(limit,title("Avvisi sui limiti",20),0);
-        UsageStore.Limit l=store.latestLimit();
-        long now=System.currentTimeMillis();
-        if(l==null){
-            Fluid.add(limit,Fluid.text(this,"Nessun avviso rilevato",17,Fluid.accent(this),true),8);
-        }else{
-            Fluid.add(limit,Fluid.text(this,l.active(now)?"Possibile limite rilevato":"Ultimo avviso rilevato",17,Fluid.dark(this)?Fluid.AMBER:0xFF975A10,true),8);
-            Fluid.add(limit,note(l.model.label+" · "+java.time.Instant.ofEpochMilli(l.time).atZone(java.time.ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("dd MMM, HH:mm",Locale.ITALIAN))),5);
-            Fluid.add(limit,title(l.reset==0?"Ripristino non indicato":Fluid.countdown(l.reset,now),19),6);
-            Fluid.add(limit,note("Invii osservati di questo tipo oggi all’avviso: "+l.count),4);
-            int[] obs=store.observations(l.model);
-            if(obs[0]>=2)Fluid.add(limit,note("Osservazioni storiche: "+obs[1]+"–"+obs[2]+" invii giornalieri locali ("+obs[0]+" avvisi). Non rappresentano la quota."),6);
-        }
-        Fluid.add(limit,note("Il conteggio degli invii non misura il consumo interno. Il costo delle singole richieste non è ricavabile da questi conteggi."),10);
         LinearLayout history=card();
         Fluid.add(history,title("Ultimi giorni",20),0);
         int n=period==30?14:7,max=1;
@@ -192,8 +212,8 @@ public final class MainActivity extends Activity {
         l.addView(note(label));Fluid.add(l,title(value,23),2);return l;
     }
     private void quotaHelp(){
-        new AlertDialog.Builder(this).setTitle("Aggiorna la quota reale")
-            .setMessage("Apri ChatGPT → Impostazioni → Utilizzo e limiti. Rimani sulla schermata qualche secondo: MDO Usage proverà a leggere il residuo e il rinnovo dei limiti da 5 ore e settimanale. I dati rimangono sul telefono. Se Android non espone i valori, verrà indicato che non sono leggibili.")
+        new AlertDialog.Builder(this).setTitle("Aggiorna la quota")
+            .setMessage("1. In ChatGPT apri Impostazioni → Utilizzo e limiti.\n2. Attendi che il popup mostri le percentuali.\n\nPuoi poi tornare alla chat: MDO Usage ricorda l’ultima lettura.")
             .setNegativeButton("Chiudi",null).setPositiveButton("Apri ChatGPT",(d,w)->{
                 Intent i=getPackageManager().getLaunchIntentForPackage(UsageService.CHAT);
                 if(i!=null)startActivity(i);else Toast.makeText(this,"App ChatGPT non installata",Toast.LENGTH_SHORT).show();

@@ -77,6 +77,24 @@ adb shell uiautomator dump /sdcard/mdo-health.xml
 adb pull /sdcard/mdo-health.xml /tmp/mdo-health.xml
 grep -q 'Accessibilità non autorizzata' /tmp/mdo-health.xml || { cat /tmp/mdo-health.xml; exit 1; }
 echo 'Disabled permission correctly reflected in dashboard.'
+python3 - <<'PYVIEW'
+import xml.etree.ElementTree as ET,re
+root=ET.parse('/tmp/mdo-health.xml')
+nodes=list(root.iter('node'))
+assert any(n.get('text')=='Quota disponibile' for n in nodes), 'Quota must be prominent'
+assert any(n.get('text')=='77%' for n in nodes), 'Stored short-period quota must be visible'
+assert not any(n.get('text')=='Invii osservati' for n in nodes), 'Counts belong on Activity tab'
+n=next(n for n in nodes if n.get('package')=='it.mdovideo.usage' and n.get('text')=='Attività')
+a,b,c,d=map(int,re.findall(r'\d+',n.get('bounds')))
+open('/tmp/activity-tap','w').write(f'{(a+c)//2} {(b+d)//2}')
+print('Quota-first dashboard and saved percentage verified.')
+PYVIEW
+adb shell input tap $(cat /tmp/activity-tap)
+sleep 2
+adb shell uiautomator dump /sdcard/mdo-activity.xml
+adb pull /sdcard/mdo-activity.xml /tmp/mdo-activity.xml
+grep -q 'Invii osservati' /tmp/mdo-activity.xml
+echo 'Activity tab isolates local count.'
 adb shell am force-stop it.mdovideo.usage
 adb exec-out run-as it.mdovideo.usage cat databases/usage.db > /tmp/usage-test.db
 python3 - <<'PY'

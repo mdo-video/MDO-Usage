@@ -25,8 +25,8 @@ final class QuotaPanel {
     private static final Pattern PERCENT = Pattern.compile("(?<![\\d.])(?:100|[1-9]?[0-9])(?:[.,]\\d+)?\\s*%");
     private static final Pattern LEFT = Pattern.compile("\\b(?:left|remaining|available|rimanent[ei]|residu[oaie]|disponibil[ei]|rimast[oaie]|restant[ei])\\b");
     private static final Pattern USED = Pattern.compile("\\b(?:used|consumed|utilizzat[oaie]|consumat[oaie]|usat[oaie])\\b");
-    private static final Pattern SHORT = Pattern.compile("^(?:(?:limite|quota|utilizzo|usage|limit|allowance)(?: (?:di utilizzo|di|a|su|nelle|ogni|in|of|for|over))* )?(?:5|five|cinque)[ -]?(?:h(?:ours?)?|ore)(?:[ -](?:usage limit|usage|limit|allowance|limit[ei]|di utilizzo|rimanenti|residuo|residua))?(?:$|[ :·—–-])");
-    private static final Pattern WEEK = Pattern.compile("^(?:(?:limite|quota|utilizzo|usage|limit|allowance)(?: di utilizzo)? )?(?:weekly|settimanale|7 giorni|7[ -]days?)(?:[ -](?:usage limit|usage|limit|allowance|limit[ei]|di utilizzo))?(?:$|[ :·—–-])");
+    private static final Pattern SHORT = Pattern.compile("^(?:(?:limite|quota|utilizzo|usage|limit|allowance)(?: (?:di utilizzo|di|a|su|nelle|ogni|in|of|for|over))* )?(?:5|five|cinque)[ -]?(?:h(?:ours?)?|ore)(?:[ -](?:usage limit|usage|limit|allowance|limit[ei]|di utilizzo|rimanenti|residuo|residua))?(?:$|[ ,:;·—–-])");
+    private static final Pattern WEEK = Pattern.compile("^(?:(?:limite|quota|utilizzo|usage|limit|allowance)(?: di utilizzo)? )?(?:weekly|settimanale|7 giorni|7[ -]days?)(?:[ -](?:usage limit|usage|limit|allowance|limit[ei]|di utilizzo))?(?:$|[ ,:;·—–-])");
     private static final Pattern RESET_LABEL = Pattern.compile("\\b(?:reset(?:s|ting)?|reimpost[ao]|reimpostazione|renew(?:s|al)?|ripristin[oa]|rinnovo|rinnova|rinnovi|azzera|azzeramento|si sblocca|disponibile da)\\b");
     private static final Pattern CLOCK = Pattern.compile("(?<!\\d)(\\d{1,2})[:.](\\d{2})(?:\\s*([ap])\\.?m\\.?)?(?!\\d)");
     private static final Pattern RELATIVE = Pattern.compile("(\\d{1,3})\\s*(days?|d|giorn[oi]|gg|g|hours?|hrs?|h|or[ae]|minutes?|mins?|m|minuti|minuto)(?![a-z])");
