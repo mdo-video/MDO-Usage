@@ -1,8 +1,26 @@
 package it.mdovideo.usage;
 
 import java.util.ArrayDeque;
+import android.os.SystemClock;
 /** In-memory counters and predefined signal names only. No chat text or snapshots. */
 final class Diagnostics {
+    private static boolean bound,overlay;
+    private static long connections, ticks, heartbeat, failures;
+    private static String reason="servizio non collegato", error="nessuno";
+    static synchronized void connected(){
+        bound=true;connections++;heartbeat=SystemClock.elapsedRealtime();reason="avvio";
+    }
+    static synchronized void disconnected(){bound=false;overlay=false;reason="servizio scollegato";}
+    static synchronized void beat(){ticks++;heartbeat=SystemClock.elapsedRealtime();}
+    static synchronized void reason(String value){reason=value;}
+    static synchronized void popup(boolean value){overlay=value;}
+    static synchronized void failure(String stage,RuntimeException e){
+        failures++;error=stage+": "+e.getClass().getSimpleName();
+    }
+    static synchronized boolean live(){return bound&&SystemClock.elapsedRealtime()-heartbeat<8000;}
+    static synchronized String health(){
+        return !bound?"Non collegato":live()?"Collegato":"Non risponde";
+    }
     private static long scans,editScans,sendScans,stopScans,clicks,candidates,edits,clears,recorded,rootMisses;
     private static boolean lastEdit,lastSend,lastStop;
     private static long allEvents,contentEvents,textEvents,clickEvents,windowEvents;
@@ -39,9 +57,13 @@ final class Diagnostics {
         edits++;if(clear){clears++;event("Campo svuotato");}
     }
     static synchronized void count(String method){recorded++;event("Invio registrato ("+method+")");}
-    static synchronized String report(){
+    static synchronized String report(boolean permission,boolean monitoring,boolean popupEnabled){
         return "MDO Usage "+BuildConfig.VERSION_NAME+" · diagnostica locale\n"
-            +"Scansioni ChatGPT: "+scans+"; campo rilevato: "+editScans+"; invia: "+sendScans+"; stop: "+stopScans
+            +"Permesso Android: "+permission+"; monitoraggio: "+monitoring+"; popup abilitato: "+popupEnabled
+            +"\nServizio: "+health()+"; connessioni: "+connections+"; cicli: "+ticks
+            +"; ultimo ciclo: "+(heartbeat==0?"mai":((SystemClock.elapsedRealtime()-heartbeat)/1000)+" s fa")
+            +"\nStato: "+reason+"; popup visibile: "+overlay+"; errori: "+failures+"; ultimo errore: "+error
+            +"\nScansioni ChatGPT: "+scans+"; campo rilevato: "+editScans+"; invia: "+sendScans+"; stop: "+stopScans
             +"\nNodi max: "+maxNodes+"; visibili: "+maxVisible+"; figli radice: "+maxRootChildren+"; editor: "+maxEditors+"; controlli: "+maxControls+"; webview: "+maxWebViews
             +"\nEventi: "+allEvents+"; contenuto: "+contentEvents+"; digitazione: "+textEvents+"; clic: "+clickEvents+"; finestre: "+windowEvents
             +"\nTocchi: "+clicks+"; candidati: "+candidates+"; modifiche campo: "+edits+"; svuotamenti: "+clears

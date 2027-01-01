@@ -28,14 +28,14 @@ public final class UsageService extends AccessibilityService {
     private long composerAt;
     private int lastComposerLength=-1;
     private boolean fastScanQueued;
-    private final Runnable fastScan=()->{fastScanQueued=false;if(serviceAlive)scan();};
+    private final Runnable fastScan=()->{fastScanQueued=false;if(serviceAlive)safeScan();};
     private Signals.Model model=Signals.Model.UNKNOWN;
     private final Signals.Detector detector=new Signals.Detector();
     private final Runnable tick=new Runnable(){
         @Override public void run(){
             if(!serviceAlive)return;
-            scan();
-            handler.postDelayed(this,active?650:1100);
+            Diagnostics.beat();
+            try{safeScan();}finally{if(serviceAlive)handler.postDelayed(this,active?650:1100);}
         }
     };
     @Override protected void onServiceConnected(){
@@ -43,6 +43,10 @@ public final class UsageService extends AccessibilityService {
         store=UsageStore.get(this);
         wm=(WindowManager)getSystemService(WINDOW_SERVICE);
         handler=new Handler(Looper.getMainLooper());
+        fastScanQueued=false;
+        serviceAlive=true;
+        Diagnostics.connected();
+        try{
         AccessibilityServiceInfo info=getServiceInfo();
         if(info!=null){
             info.eventTypes=AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED|AccessibilityEvent.TYPE_WINDOWS_CHANGED
@@ -53,12 +57,20 @@ public final class UsageService extends AccessibilityService {
             // Events are limited to the target app. The periodic foreground check
             // also hides the overlay when another app is opened.
             info.packageNames=new String[]{CHAT};
-            setServiceInfo(info);
+            try{setServiceInfo(info);}catch(RuntimeException e){
+                Diagnostics.failure("configurazione estesa",e);
+                info.flags&=~AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS;
+                setServiceInfo(info);
+            }
         }
-        serviceAlive=true;
+        }catch(RuntimeException e){Diagnostics.failure("configurazione",e);}
+        handler.removeCallbacks(tick);
         handler.post(tick);
     }
     @Override public void onAccessibilityEvent(AccessibilityEvent e){
+        try{handleEvent(e);}catch(RuntimeException ex){Diagnostics.failure("evento",ex);if(serviceAlive)queueScan();}
+    }
+    private void handleEvent(AccessibilityEvent e){
         if(!serviceAlive || e==null || !store.prefs.getBoolean("enabled",true)
                 || !CHAT.contentEquals(e.getPackageName()==null?"":e.getPackageName()))return;
         int type=e.getEventType();
@@ -188,19 +200,32 @@ public final class UsageService extends AccessibilityService {
         }
         return found;
     }
+    private void safeScan(){
+        try{scan();}catch(RuntimeException e){
+            Diagnostics.failure("scansione",e);
+            Diagnostics.reason("errore scansione, nuovo tentativo automatico");
+            deactivate();
+        }
+    }
     private void scan(){
         lastScan=SystemClock.elapsedRealtime();
-        if(!store.prefs.getBoolean("enabled",true) || !screenAvailable()){
-            deactivate();return;
+        if(!store.prefs.getBoolean("enabled",true)){
+            Diagnostics.reason("monitoraggio disattivato");deactivate();return;
+        }
+        if(!screenAvailable()){
+            Diagnostics.reason("schermo non interattivo");deactivate();return;
         }
         AccessibilityNodeInfo root=chatRoot();
-        if(root==null){Diagnostics.missing();deactivate();return;}
+        if(root==null){Diagnostics.reason("nessuna finestra ChatGPT attiva");Diagnostics.missing();deactivate();return;}
         try{
             long now=SystemClock.elapsedRealtime();
             if(active && previousTick>0)store.activity(now-previousTick);
             previousTick=now; active=true;
+            Diagnostics.reason("ChatGPT in primo piano");
+            // Do not wait for the full accessibility tree before displaying the overlay.
+            if(store.prefs.getBoolean("overlay",true))showOverlay(); else hideOverlay();
             Rect bounds=new Rect();root.getBoundsInScreen(bounds);
-            if(bounds.isEmpty())return;
+            if(bounds.isEmpty())bounds.set(0,0,getResources().getDisplayMetrics().widthPixels,getResources().getDisplayMetrics().heightPixels);
             lastBounds.set(bounds);
             Scan result=new Scan(bounds);
             walk(root,result,0);
@@ -215,7 +240,6 @@ public final class UsageService extends AccessibilityService {
             if(detector.scan(result.send,result.stop,now))record("transition",now);
             if(result.limit && !limitVisible && store.limit(model,result.reset))notifyLimit(model,result.reset);
             limitVisible=result.limit;
-            if(store.prefs.getBoolean("overlay",true))showOverlay(); else hideOverlay();
             redraw();
         }finally{root.recycle();}
     }
@@ -329,7 +353,8 @@ public final class UsageService extends AccessibilityService {
         pos.x=store.prefs.getInt("overlay_x",Fluid.dp(this,10));
         pos.y=store.prefs.getInt("overlay_y",Fluid.dp(this,68));
         rebuildOverlay();
-        try{wm.addView(overlay,pos);}catch(RuntimeException ignored){overlay=null;chip=null;sub=null;status=null;}
+        try{wm.addView(overlay,pos);Diagnostics.popup(true);redraw();}
+        catch(RuntimeException e){Diagnostics.failure("popup",e);Diagnostics.popup(false);overlay=null;chip=null;sub=null;status=null;}
     }
     private void rebuildOverlay(){
         if(overlay==null)return;
@@ -395,10 +420,10 @@ public final class UsageService extends AccessibilityService {
     }
     private void hideOverlay(){
         if(overlay!=null){try{wm.removeViewImmediate(overlay);}catch(RuntimeException ignored){}}
-        overlay=null;chip=null;sub=null;status=null;expanded=false;
+        overlay=null;chip=null;sub=null;status=null;expanded=false;Diagnostics.popup(false);
     }
     @Override public void onInterrupt(){deactivate();}
     @Override public boolean onUnbind(Intent i){shutdown();return super.onUnbind(i);}
     @Override public void onDestroy(){shutdown();super.onDestroy();}
-    private void shutdown(){serviceAlive=false;if(handler!=null)handler.removeCallbacksAndMessages(null);deactivate();}
+    private void shutdown(){serviceAlive=false;Diagnostics.disconnected();if(handler!=null)handler.removeCallbacksAndMessages(null);deactivate();}
 }

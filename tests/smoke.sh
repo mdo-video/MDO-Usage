@@ -53,7 +53,18 @@ COORDS=$(coords_for '→')
 adb shell input tap $COORDS
 sleep 4
 adb shell am start -W -n it.mdovideo.usage/.MainActivity
-sleep 2
+sleep 3
+adb shell uiautomator dump /sdcard/mdo-health.xml
+adb pull /sdcard/mdo-health.xml /tmp/mdo-health.xml
+grep -q 'Monitoraggio attivo' /tmp/mdo-health.xml
+echo 'Service heartbeat visible in dashboard.'
+adb shell settings delete secure enabled_accessibility_services
+adb shell settings put secure accessibility_enabled 0
+sleep 3
+adb shell uiautomator dump /sdcard/mdo-health.xml
+adb pull /sdcard/mdo-health.xml /tmp/mdo-health.xml
+grep -q 'Accessibilità non autorizzata' /tmp/mdo-health.xml
+echo 'Disabled permission correctly reflected in dashboard.'
 adb shell am force-stop it.mdovideo.usage
 adb exec-out run-as it.mdovideo.usage cat databases/usage.db > /tmp/usage-test.db
 python3 - <<'PY'

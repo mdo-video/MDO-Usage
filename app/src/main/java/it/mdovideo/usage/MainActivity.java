@@ -19,13 +19,24 @@ public final class MainActivity extends Activity {
     private ScrollView scroll;
     private int period=1;
     private boolean settings=false;
+    private final Handler healthHandler=new Handler(Looper.getMainLooper());
+    private String lastHealth="";
+    private String healthKey(){return access()+":"+store.prefs.getBoolean("enabled",true)+":"+Diagnostics.health();}
+    private final Runnable healthRefresh=new Runnable(){
+        public void run(){
+            String h=healthKey();
+            if(!h.equals(lastHealth)){render();}
+            healthHandler.postDelayed(this,1500);
+        }
+    };
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
         store=UsageStore.get(this);
         if(b!=null){period=b.getInt("period",1);settings=b.getBoolean("settings");}
         render();
     }
-    @Override protected void onResume(){super.onResume();if(store!=null)render();}
+    @Override protected void onResume(){super.onResume();if(store!=null){render();healthHandler.removeCallbacks(healthRefresh);healthHandler.postDelayed(healthRefresh,1500);}}
+    @Override protected void onPause(){healthHandler.removeCallbacks(healthRefresh);super.onPause();}
     @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);state.putInt("period",period);state.putBoolean("settings",settings);}
     private boolean access(){
         String enabled=Settings.Secure.getString(getContentResolver(),Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
@@ -49,6 +60,7 @@ public final class MainActivity extends Activity {
         t.setOnClickListener(v->action.run());return t;
     }
     private void render(){
+        lastHealth=healthKey();
         int y=scroll==null?0:scroll.getScrollY();
         getWindow().setStatusBarColor(Fluid.bg(this));getWindow().setNavigationBarColor(Fluid.bg(this));
         getWindow().getDecorView().setSystemUiVisibility(Fluid.dark(this)?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
@@ -81,12 +93,17 @@ public final class MainActivity extends Activity {
         TextView refresh=button("↻",false,this::render);refresh.setContentDescription("Aggiorna statistiche");top.addView(refresh,new LinearLayout.LayoutParams(Fluid.dp(this,48),-2));
         content.addView(top);
         Fluid.add(content,note("Utilizzo di ChatGPT · rilevato su questo dispositivo"),3);
-        boolean enabled=access()&&store.prefs.getBoolean("enabled",true);
+        boolean permission=access(),configured=store.prefs.getBoolean("enabled",true);
+        boolean enabled=permission&&configured&&Diagnostics.live();
         LinearLayout monitor=card();
-        Fluid.add(monitor,Fluid.text(this,enabled?"●  Monitoraggio attivo":"○  Monitoraggio non attivo",16,enabled?Fluid.accent(this):Fluid.muted(this),true),0);
+        String label=!permission?"Accessibilità non autorizzata":!configured?"Monitoraggio in pausa":!Diagnostics.live()?"Servizio Android non attivo":"Monitoraggio attivo";
+        Fluid.add(monitor,Fluid.text(this,(enabled?"●  ":"○  ")+label,16,enabled?Fluid.accent(this):Fluid.muted(this),true),0);
         if(!enabled){
-            Fluid.add(monitor,note("Consenti l’accessibilità per contare gli invii e mostrare il popup in ChatGPT."),6);
-            Fluid.add(monitor,button("Attiva monitoraggio",true,this::enable),12);
+            Fluid.add(monitor,note(permission&&configured?"Android ha il permesso, ma il servizio non risponde. Riattiva MDO Usage nelle impostazioni di accessibilità.":"Consenti l’accessibilità e il monitoraggio per mostrare il popup in ChatGPT."),6);
+            Fluid.add(monitor,button(permission&&configured?"Riattiva servizio":"Attiva monitoraggio",true,this::enable),12);
+        }else if(!store.prefs.getBoolean("overlay",true)){
+            Fluid.add(monitor,note("Popup disattivato nelle impostazioni."),6);
+            Fluid.add(monitor,button("Mostra popup",false,()->{store.prefs.edit().putBoolean("overlay",true).apply();render();}),8);
         }
         LinearLayout segmented=Fluid.row(this);segmented.setPadding(0,Fluid.dp(this,13),0,0);
         String[] labels={"Oggi","7 giorni","30 giorni"};int[] values={1,7,30};
@@ -161,7 +178,7 @@ public final class MainActivity extends Activity {
         Fluid.add(content,title("Impostazioni",29),0);
         LinearLayout controls=card();
         Fluid.add(controls,title("Monitoraggio",20),0);
-        Fluid.add(controls,note(access()?"Servizio Android autorizzato":"Servizio Android non autorizzato"),5);
+        Fluid.add(controls,note((access()?"Permesso Android concesso":"Permesso Android non concesso")+" · "+Diagnostics.health()),5);
         Fluid.add(controls,button(access()?"Gestisci accessibilità":"Consenti accessibilità",!access(),this::enable),10);
         switchRow(controls,"Monitoraggio automatico","enabled",true);
         switchRow(controls,"Popup dentro ChatGPT","overlay",true);
@@ -179,7 +196,7 @@ public final class MainActivity extends Activity {
         Fluid.add(privacy,note("L’accessibilità può non esporre tutti gli invii e i modelli. Un invio rilevato non equivale necessariamente a una richiesta addebitata. I limiti osservati sono indicativi, e la quota residua ufficiale non è disponibile."),10);
         Fluid.add(privacy,button("Copia diagnostica",false,()->{
             android.content.ClipboardManager cm=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
-            cm.setPrimaryClip(ClipData.newPlainText("MDO Usage diagnostica",Diagnostics.report()));
+            cm.setPrimaryClip(ClipData.newPlainText("MDO Usage diagnostica",Diagnostics.report(access(),store.prefs.getBoolean("enabled",true),store.prefs.getBoolean("overlay",true))));
             Toast.makeText(this,"Diagnostica copiata · nessun testo delle chat",Toast.LENGTH_LONG).show();
         }),10);
         Fluid.add(privacy,button("Cancella storico",false,()->new AlertDialog.Builder(this).setTitle("Cancellare tutto lo storico locale?").setMessage("L’operazione è irreversibile. Le impostazioni rimarranno invariate.").setNegativeButton("Annulla",null).setPositiveButton("Cancella",(d,w)->{store.clear();render();}).show()),12);
@@ -188,12 +205,17 @@ public final class MainActivity extends Activity {
     private void switchRow(LinearLayout card,String label,String key,boolean def){
         Switch sw=new Switch(this);sw.setText(label);sw.setTextColor(Fluid.ink(this));sw.setTextSize(15);
         sw.setMinHeight(Fluid.dp(this,48));sw.setChecked(store.prefs.getBoolean(key,def));
-        sw.setOnCheckedChangeListener((v,on)->store.prefs.edit().putBoolean(key,on).apply());
+        sw.setOnCheckedChangeListener((v,on)->{store.prefs.edit().putBoolean(key,on).apply();lastHealth=healthKey();});
         Fluid.add(card,sw,8);
     }
     private void enable(){
         if(access()){
             store.prefs.edit().putBoolean("enabled",true).apply();
+            if(!Diagnostics.live()){
+                new AlertDialog.Builder(this).setTitle("Riattiva MDO Usage")
+                    .setMessage("Apri Accessibilità, disattiva MDO Usage e riattivalo. Non serve disinstallare l’app. Lo storico resta salvato.")
+                    .setNegativeButton("Annulla",null).setPositiveButton("Apri accessibilità",(d,w)->startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))).show();return;
+            }
             if(!settings){render();return;}
             startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));return;
         }

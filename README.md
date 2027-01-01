@@ -25,3 +25,6 @@ Lo smoke test CI verifica installazione e monitoraggio su controlli sintetici (n
 ## Firma
 Prima pubblicazione: chiave dedicata e backup PKCS12 cifrato, password protetta con la chiave pubblica di recupero MDO già presente nell'ecosistema. Nessuna chiave privata in repository.
 Aggiornamenti: firma centrale nello Store MDO tramite recupero isolato della chiave dedicata, verifica firma precedente, nessun cambio di chiave. Nessuna credenziale aggiuntiva viene copiata in questo repository. Il workflow non rilascia APK con una nuova firma se esiste già una release.
+
+### Diagnostica del servizio
+La schermata Utilizzo distingue il permesso Android concesso dal servizio effettivamente collegato e responsivo. In caso di servizio non attivo, Riattiva servizio apre le impostazioni di Accessibilità; Android richiede che sia l’utente a disattivare e riattivare il servizio. La diagnostica include cicli di controllo, stato del popup ed errori tecnici senza contenuti.
