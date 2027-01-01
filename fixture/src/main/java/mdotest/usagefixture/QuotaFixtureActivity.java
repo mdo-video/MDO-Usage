@@ -10,8 +10,8 @@ public class QuotaFixtureActivity extends Activity {
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
         LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);
-        add(l,"Utilizzo e limiti",26);add(l,"Limite di utilizzo di 5 ore",20);add(l,"77% rimanente",18);add(l,"Si reimposta Tra 4 h",15);
-        add(l,"Limite di utilizzo settimanale",20);add(l,"65% rimanente",18);add(l,"Si reimposta Tra 7 gg",15);
+        add(l,"Utilizzo e limiti",26);add(l,"Limite di utilizzo di 5 ore",20);add(l,getIntent().getIntExtra("shortPercent",77)+"% rimanente",18);add(l,"Si reimposta Tra 4 h",15);
+        add(l,"Limite di utilizzo settimanale",20);add(l,getIntent().getIntExtra("weekPercent",65)+"% rimanente",18);add(l,"Si reimposta Tra 7 gg",15);
         setContentView(l);
     }
 }

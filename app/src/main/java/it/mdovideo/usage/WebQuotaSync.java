@@ -31,7 +31,7 @@ final class WebQuotaSync {
         String status=p.getString(STATE,"OFF");
         if("LOGIN".equals(status))return compact?"Accedi di nuovo":"Sessione scaduta: ricollega il tuo account.";
         if("ERROR".equals(status))return compact?"Sync non riuscita":"Lettura web non riuscita; riproverò in automatico.";
-        if(p.getLong(PENDING,0)>0)return responding?(compact?"Dopo risposta…":"Aggiornamento dopo la risposta."):(compact?"Agg. in attesa":"Nuova lettura in coda dopo l’invio.");
+        if(p.getLong(PENDING,0)>0)return responding?(compact?"Risposta · sync":"Lettura periodica durante la risposta; ultima lettura dopo la risposta."):(compact?"Agg. in attesa":"Nuova lettura in coda dopo l’invio.");
         long last=p.getLong("web_last_success",0);
         return last>0?"Sync "+QuotaUi.age(last,System.currentTimeMillis()):"In attesa di sync";
     }

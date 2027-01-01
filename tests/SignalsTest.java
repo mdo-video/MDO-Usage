@@ -19,6 +19,10 @@ public class SignalsTest {
         check(Signals.resetAt("Resets at 14:30",now,ZoneId.of("Europe/Rome"))==now+5400000,"explicit clock");
         check(Signals.resetAt("Resets at 11:00",now,ZoneId.of("Europe/Rome"))==0,"ambiguous day");
         check(Signals.resetAt("Limite raggiunto",now,ZoneId.of("Europe/Rome"))==0,"unknown");
+        long today=Instant.parse("2027-01-01T10:06:00Z").toEpochMilli();
+        check(Signals.exhausted("Hai esaurito la quota di utilizzo. Ripristino: 1 gen 2027 14:58"),"official exhausted dialog");
+        check(Signals.resetAt("Hai esaurito la quota di utilizzo. Ripristino: 1 gen 2027 14:58",today,ZoneId.of("Europe/Rome"))==Instant.parse("2027-01-01T13:58:00Z").toEpochMilli(),"actual dated reset");
+        check(Signals.resetAt("Ripristino: 1 gen 2027 14:58",today,ZoneId.of("Europe/Rome"))==Instant.parse("2027-01-01T13:58:00Z").toEpochMilli(),"separate reset label");
         Signals.Detector d=new Signals.Detector();
         check(!d.scan(true,false,1000),"send visible is not request");
         check(d.tap(2000),"tap");

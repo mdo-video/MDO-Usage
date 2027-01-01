@@ -46,8 +46,20 @@ final class Signals {
     }
     private static final Pattern RELATIVE = Pattern.compile("(?:resets? in|reset in|try again in|available again in|si ripristina tra|si resetta tra|riprova tra|disponibile tra|ripristino tra)\\s*(?:(\\d{1,3})\\s*(?:h|hours?|ore|ora)(?![a-z]))?(?:\\s*(?:and|e)?\\s*)?(?:(\\d{1,3})\\s*(?:m|minutes?|minuti|minuto|min)(?![a-z]))?", Pattern.CASE_INSENSITIVE);
     private static final Pattern CLOCK = Pattern.compile("(?:resets? at|reset at|try again at|available again at|si ripristina alle|si resetta alle|riprova alle|ripristino alle|disponibile alle)\\s*(\\d{1,2})[:.](\\d{2})(?:\\s*(am|pm))?", Pattern.CASE_INSENSITIVE);
+    static boolean exhausted(CharSequence raw){
+        String s=normalized(raw);
+        return s.startsWith("hai esaurito la quota di utilizzo")||s.startsWith("you have exhausted your usage limit")||s.startsWith("you've reached your usage limit");
+    }
+    static boolean explicitResetLabel(CharSequence raw){
+        String s=normalized(raw);return s.startsWith("ripristino:")||s.startsWith("reset:")||s.startsWith("resets:");
+    }
     static long resetAt(CharSequence raw, long now, ZoneId zone) {
         String s = normalized(raw);
+        // The native exhausted-quota dialog can supply an exact dated timestamp.
+        if(exhausted(raw)||explicitResetLabel(raw)){
+            long absolute=QuotaPanel.readReset(s,QuotaPanel.Period.WEEKLY,now,zone);
+            if(absolute>0)return absolute;
+        }
         Matcher rel = RELATIVE.matcher(s);
         if (rel.find() && (rel.group(1) != null || rel.group(2) != null)) {
             long minutes = (rel.group(1) == null ? 0 : Integer.parseInt(rel.group(1))*60L)

@@ -51,6 +51,7 @@ public final class WebQuotaActivity extends Activity {
         TextView reload=action("Apri quota",()->{verified=Collections.emptyList();connect.setEnabled(false);web.loadUrl(WebQuotaReader.LEGACY);});
         connect=action("Collega",()->{
             if(!WebQuotaReader.usageUrl(web.getUrl())||!WebQuotaReader.complete(verified))return;
+            UsageStore.get(this).clearQuota(); // A new connection may be a different account.
             WebQuotaReader.save(this,verified);
             CookieManager.getInstance().flush();
             WebQuotaSync.connected(this,web.getUrl());

@@ -71,6 +71,18 @@ assert int(vals['quota_SHORT_reset'])>int(vals['quota_SHORT_seen'])
 assert int(vals['quota_WEEKLY_reset'])>int(vals['quota_WEEKLY_seen'])
 print('Synthetic quota page: both percentages and reset times persisted.')
 PYQUOTA
+# A second observed quota snapshot must persist a real drop and show it in the popup.
+adb shell am start -S -W -n mdotest.usagefixture/.QuotaFixtureActivity --ei shortPercent 74 --ei weekPercent 64
+sleep 6
+adb logcat -d -s MDOUsageLayout:I '*:S' | grep -q 'compact_delta_layout_valid=true'
+adb exec-out run-as it.mdovideo.usage cat shared_prefs/settings.xml > /tmp/usage-delta.xml
+python3 - <<'PYDELTA'
+import xml.etree.ElementTree as ET
+vals={e.attrib['name']:e.attrib.get('value') for e in ET.parse('/tmp/usage-delta.xml').getroot()}
+assert vals.get('quota_SHORT_left')=='74' and vals.get('quota_SHORT_drop')=='3', vals
+assert vals.get('quota_WEEKLY_left')=='64' and vals.get('quota_WEEKLY_drop')=='1', vals
+print('Observed percentage drops persisted; compact delta layout verified.')
+PYDELTA
 adb shell am start -W -n it.mdovideo.usage/.MainActivity
 sleep 2
 adb shell settings delete secure enabled_accessibility_services
@@ -85,7 +97,7 @@ import xml.etree.ElementTree as ET,re
 root=ET.parse('/tmp/mdo-health.xml')
 nodes=list(root.iter('node'))
 assert any(n.get('text')=='Quota disponibile' for n in nodes), 'Quota must be prominent'
-assert any(n.get('text')=='77%' for n in nodes), 'Stored short-period quota must be visible'
+assert any(n.get('text')=='74%' for n in nodes), 'Stored short-period quota must be visible'
 assert not any(n.get('text')=='Invii osservati' for n in nodes), 'Counts belong on Activity tab'
 n=next(n for n in nodes if n.get('package')=='it.mdovideo.usage' and n.get('text')=='Attività')
 a,b,c,d=map(int,re.findall(r'\d+',n.get('bounds')))

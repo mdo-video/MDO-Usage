@@ -94,7 +94,7 @@ final class UsageStore extends SQLiteOpenHelper {
         long now=System.currentTimeMillis();
         Limit last=latestLimit();
         if(last!=null && last.model==model && now-last.time<15*60_000L) {
-            if(last.reset==0 && reset>now) getWritableDatabase().execSQL("UPDATE limits SET reset=? WHERE id=(SELECT MAX(id) FROM limits)",new Object[]{reset});
+            if(last.reset==0 && reset>now){getWritableDatabase().execSQL("UPDATE limits SET reset=? WHERE id=(SELECT MAX(id) FROM limits)",new Object[]{reset});return true;}
             return false;
         }
         getWritableDatabase().execSQL("INSERT INTO limits(t,model,reset,daycount) VALUES(?,?,?,?)",new Object[]{now,model.name(),reset,stats(1).model(model)});
@@ -107,9 +107,9 @@ final class UsageStore extends SQLiteOpenHelper {
         return new int[]{0,0,0};
     }
     static final class Quota {
-        final QuotaPanel.Period period; final int left; final long reset,seen,precision;
+        final QuotaPanel.Period period; final int left,drop; final long reset,seen,precision;
         final boolean afterActivity;
-        Quota(QuotaPanel.Period p,int left,long reset,long seen,long precision,boolean afterActivity){period=p;this.left=left;this.reset=reset;this.seen=seen;this.precision=precision;this.afterActivity=afterActivity;}
+        Quota(QuotaPanel.Period p,int left,long reset,long seen,long precision,boolean afterActivity,int drop){period=p;this.left=left;this.drop=drop;this.reset=reset;this.seen=seen;this.precision=precision;this.afterActivity=afterActivity;}
         boolean expired(long now){return reset>0&&reset<=now;}
         boolean hasPercent(long now){return left>=0&&!expired(now);}
     }
@@ -126,7 +126,7 @@ final class UsageStore extends SQLiteOpenHelper {
         String k=quotaPrefix(p);
         long seen=prefs.getLong(k+"seen",0);
         if(seen==0)return null;
-        return new Quota(p,prefs.getInt(k+"left",-1),prefs.getLong(k+"reset",0),seen,prefs.getLong(k+"precision",0),lastPotentialActivity()>seen);
+        return new Quota(p,prefs.getInt(k+"left",-1),prefs.getLong(k+"reset",0),seen,prefs.getLong(k+"precision",0),lastPotentialActivity()>seen,prefs.getInt(k+"drop",0));
     }
     synchronized void saveQuota(QuotaPanel.Reading r,long now){
         String k=quotaPrefix(r.period);
@@ -136,13 +136,14 @@ final class UsageStore extends SQLiteOpenHelper {
         if(prev!=null&&!prev.afterActivity&&r.left==prev.left&&r.precision==prev.precision&&((r.reset==0&&prev.reset==0)||(r.reset>0&&prev.reset>now&&Math.abs(r.reset-prev.reset)<Math.max(90_000,r.precision)))&&now-prev.seen<30_000)return;
         long reset=r.reset;
         if(prev!=null&&r.precision==prev.precision&&reset>0&&prev.reset>now&&Math.abs(reset-prev.reset)<Math.max(90_000,r.precision))reset=prev.reset;
-        prefs.edit().putInt(k+"left",r.left).putLong(k+"reset",reset).putLong(k+"seen",now).putLong(k+"precision",r.precision).apply();
+        int drop=prev==null?0:DynamicSyncPolicy.observedDrop(prev.left,prev.drop,prev.reset,reset,Math.max(prev.precision,r.precision),now,r.left);
+        prefs.edit().putInt(k+"drop",drop).putInt(k+"left",r.left).putLong(k+"reset",reset).putLong(k+"seen",now).putLong(k+"precision",r.precision).apply();
     }
     synchronized void clearQuota(){
         SharedPreferences.Editor e=prefs.edit();
         for(QuotaPanel.Period p:QuotaPanel.Period.values()){
             String k=quotaPrefix(p);
-            e.remove(k+"left").remove(k+"reset").remove(k+"seen").remove(k+"precision");
+            e.remove(k+"left").remove(k+"reset").remove(k+"seen").remove(k+"precision").remove(k+"drop");
         }
         e.apply();
     }

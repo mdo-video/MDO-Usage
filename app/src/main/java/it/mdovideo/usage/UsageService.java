@@ -23,7 +23,7 @@ public final class UsageService extends AccessibilityService {
     private TextView status,refreshButton;
     private QuotaUi.Compact compact;
     private QuotaUi.Tile quotaShort,quotaWeek;
-    private boolean compactLayoutLogged;
+    private boolean compactLayoutLogged,compactDeltaLogged;
     private long refreshUntil,confirmedUntil;
     private WindowManager.LayoutParams pos;
     private boolean expanded,active,limitVisible;
@@ -264,7 +264,12 @@ public final class UsageService extends AccessibilityService {
             }
             if(detector.scan(result.send,result.stop,now))record("transition",now);
             WebQuotaSync.observeResponse(this,!result.composer.isEmpty(),result.stop);
-            if(result.limit && !limitVisible && store.limit(model,result.reset))notifyLimit(model,result.reset);
+            if(result.exhausted&&(result.reset>wall||result.upgradeAction&&result.newChatAction))result.limit=true;
+            UsageStore.Limit priorLimit=store.latestLimit();
+            if(result.limit&&(!limitVisible||(result.reset>wall&&(priorLimit==null||priorLimit.reset==0)))){
+                if(store.limit(model,result.reset))notifyLimit(model,result.reset);
+                WebQuotaSync.request(this,true);
+            }
             limitVisible=result.limit;
             redraw();
         }finally{root.recycle();}
@@ -274,7 +279,7 @@ public final class UsageService extends AccessibilityService {
         int editorLength=-1;
         int nodes,visible,editors,controls,webViews;
         boolean quotaHeader;
-        boolean send,stop,limit;
+        boolean send,stop,limit,exhausted,upgradeAction,newChatAction;
         Signals.Model model=Signals.Model.UNKNOWN;
         long reset;
         Scan(Rect b){bounds=new Rect(b);}
@@ -337,9 +342,20 @@ public final class UsageService extends AccessibilityService {
                         if(found==Signals.Model.UNKNOWN)found=Signals.model(n.getText());
                         if(found!=Signals.Model.UNKNOWN)s.model=found;
                     }
-                    if(onScreen&&!ed&&!control&&n.getChildCount()==0&&(y<.24f||y>.68f)){
+                    if(onScreen&&n.isVisibleToUser()&&!ed&&n.getChildCount()==0){
                         CharSequence txt=n.getText();
-                        if(Signals.limit(txt)){
+                        if(txt==null||txt.length()==0)txt=n.getContentDescription();
+                        String normalized=Signals.normalized(txt);
+                        if(normalized.equals("fai l'upgrade")||normalized.equals("fai l’upgrade")||normalized.equals("upgrade"))s.upgradeAction=true;
+                        if(normalized.equals("nuova chat")||normalized.equals("new chat"))s.newChatAction=true;
+                        if(!control&&Signals.exhausted(txt)){
+                            s.exhausted=true;
+                            long reset=Signals.resetAt(txt,System.currentTimeMillis(),ZoneId.systemDefault());
+                            if(reset>0)s.reset=reset;
+                        }else if(!control&&Signals.explicitResetLabel(txt)){
+                            long reset=Signals.resetAt(txt,System.currentTimeMillis(),ZoneId.systemDefault());
+                            if(reset>0)s.reset=reset;
+                        }else if(!control&&(y<.24f||y>.68f)&&Signals.limit(txt)){
                             s.limit=true;
                             long reset=Signals.resetAt(txt,System.currentTimeMillis(),ZoneId.systemDefault());
                             if(reset>0)s.reset=reset;
@@ -391,9 +407,9 @@ public final class UsageService extends AccessibilityService {
         NotificationChannel channel=new NotificationChannel("limits","Avvisi limiti",NotificationManager.IMPORTANCE_DEFAULT);
         nm.createNotificationChannel(channel);
         PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
-        String msg=reset>0?"Ripristino indicato tra "+Fluid.countdown(reset,System.currentTimeMillis()):"Ripristino non indicato da ChatGPT";
+        String msg=reset>0?"Di nuovo operativo: "+QuotaUi.time(reset):"Ripristino non indicato da ChatGPT";
         nm.notify(100,new Notification.Builder(this,"limits").setSmallIcon(R.drawable.ic_usage)
-                .setContentTitle("Possibile limite · "+m.label).setContentText(msg).setContentIntent(open).setAutoCancel(true).build());
+                .setContentTitle(m==Signals.Model.UNKNOWN?"Limite ChatGPT":"Limite ChatGPT · "+m.label).setContentText(msg).setContentIntent(open).setAutoCancel(true).build());
     }
     private void showOverlay(){
         if(overlay!=null)return;
@@ -415,7 +431,7 @@ public final class UsageService extends AccessibilityService {
     private void rebuildOverlay(){
         if(overlay==null)return;
         overlay.removeAllViews();
-        int pad=Fluid.dp(this,expanded?13:8);overlay.setPadding(pad,Fluid.dp(this,expanded?11:5),pad,Fluid.dp(this,expanded?11:5));
+        int pad=Fluid.dp(this,expanded?13:5);overlay.setPadding(pad,Fluid.dp(this,expanded?11:3),pad,Fluid.dp(this,expanded?11:3));
         compact=null;compactLayoutLogged=false;
         if(expanded){
             LinearLayout header=Fluid.col(this);
@@ -426,7 +442,7 @@ public final class UsageService extends AccessibilityService {
             compact=new QuotaUi.Compact(this);
             chip=compact.view;
         }
-        chip.setMinimumHeight(Fluid.dp(this,40));
+        chip.setMinimumHeight(Fluid.dp(this,expanded?40:32));
         chip.setContentDescription("MDO Usage, tocca per espandere. Trascina per spostare.");
         chip.setOnTouchListener(new View.OnTouchListener(){
             float x,y;int sx,sy;boolean moved;
@@ -483,7 +499,7 @@ public final class UsageService extends AccessibilityService {
             scroller.setFillViewport(false);scroller.addView(body,new ScrollView.LayoutParams(-1,-2));
             overlay.addView(scroller,new LinearLayout.LayoutParams(-1,-2));
             pos.width=Math.min(Fluid.dp(this,320),getResources().getDisplayMetrics().widthPixels-Fluid.dp(this,20));
-        }else pos.width=Math.min(Fluid.dp(this,186*Math.max(1f,getResources().getConfiguration().fontScale)),getResources().getDisplayMetrics().widthPixels-Fluid.dp(this,20));
+        }else pos.width=Math.min(Fluid.dp(this,154*Math.max(1f,getResources().getConfiguration().fontScale)),getResources().getDisplayMetrics().widthPixels-Fluid.dp(this,20));
         if(overlay.isAttachedToWindow()){
             try{wm.updateViewLayout(overlay,pos);}catch(RuntimeException ignored){}
         }
@@ -519,10 +535,19 @@ public final class UsageService extends AccessibilityService {
         boolean refreshing=WebQuotaSync.busy(), justRead=confirmedUntil>elapsed;
         if(compact!=null){
             compact.update(a,b,now,refreshing,justRead);
-            if(warning&&!refreshing){compact.footer.setText("Possibile limite · tocca");compact.footer.setTextColor(QuotaUi.LOW);}
+            if(warning){compact.footer.setVisibility(View.VISIBLE);compact.footer.setText(l.reset>now?"Limite · "+QuotaUi.operationalTime(l.reset,0,now):"Limite · verifica");compact.footer.setTextColor(QuotaUi.CRITICAL);}
             String spoken="Quota rimanente: 5 ore "+QuotaUi.percent(a,now)+", rinnovo "+QuotaUi.smallTimer(a,now)
-                +"; 7 giorni "+QuotaUi.percent(b,now)+", rinnovo "+QuotaUi.smallTimer(b,now)+". "+QuotaUi.shortStatus(a,b,now)+". Tocca per espandere. Trascina per spostare.";
+                +(QuotaUi.drop(a,now).isEmpty()?"":", ultimo calo "+QuotaUi.drop(a,now))+"; 7 giorni "+QuotaUi.percent(b,now)+", rinnovo "+QuotaUi.smallTimer(b,now)+(QuotaUi.drop(b,now).isEmpty()?"":", ultimo calo "+QuotaUi.drop(b,now))+". "+QuotaUi.shortStatus(a,b,now)+". Tocca per espandere. Trascina per spostare.";
             if(!android.text.TextUtils.equals(chip.getContentDescription(),spoken))chip.setContentDescription(spoken);
+            if(BuildConfig.DEBUG&&!compactDeltaLogged&&(!QuotaUi.drop(a,now).isEmpty()||!QuotaUi.drop(b,now).isEmpty())){
+                QuotaUi.Compact checked=compact;
+                checked.view.postDelayed(()->{
+                    if(compact==checked&&!compactDeltaLogged&&checked.layoutValid()
+                        &&(checked.shortDrop.isShown()||checked.weekDrop.isShown())){
+                        compactDeltaLogged=true;android.util.Log.i("MDOUsageLayout","compact_delta_layout_valid=true");
+                    }
+                },250);
+            }
             if(BuildConfig.DEBUG&&QuotaUi.known(a,now)&&QuotaUi.known(b,now)&&!compactLayoutLogged){
                 QuotaUi.Compact checked=compact;
                 checked.view.postDelayed(()->{
@@ -537,7 +562,7 @@ public final class UsageService extends AccessibilityService {
         if(quotaShort!=null)quotaShort.update(a,now);
         if(quotaWeek!=null)quotaWeek.update(b,now);
         if(refreshButton!=null)refreshButton.setText(!WebQuotaSync.enabled(this)||"LOGIN".equals(WebQuotaSync.state(this))?"Collega account":refreshing?"Sincronizzazione…":"Sincronizza ora  ↻");
-        if(status!=null)status.setText(warning ? "Possibile limite rilevato"+(l.reset>now?" · "+Fluid.countdown(l.reset,now):"")
+        if(status!=null)status.setText(warning ? "Possibile limite rilevato"+(l.reset>now?" · Ripristino "+QuotaUi.time(l.reset):"")
             :WebQuotaSync.label(this,false)+" · "+QuotaUi.freshness(a,b,now));
     }
     private void hideOverlay(){
