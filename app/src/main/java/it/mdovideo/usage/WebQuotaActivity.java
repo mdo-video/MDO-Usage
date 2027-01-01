@@ -24,7 +24,7 @@ public final class WebQuotaActivity extends Activity {
                     if(destroyed)return;
                     verified=r;
                     boolean ready=WebQuotaReader.complete(r);
-                    connect.setEnabled(ready);
+                    connect.setEnabled(ready);connect.setAlpha(ready?1f:.45f);
                     status.setText(ready?"Quote riconosciute. Verifica che sia il tuo account, poi collega.":"Attendo le due percentuali della pagina ufficiale…");
                 });
             }
@@ -53,12 +53,12 @@ public final class WebQuotaActivity extends Activity {
             if(!WebQuotaReader.usageUrl(web.getUrl())||!WebQuotaReader.complete(verified))return;
             WebQuotaReader.save(this,verified);
             CookieManager.getInstance().flush();
-            WebQuotaSync.connected(this);
+            WebQuotaSync.connected(this,web.getUrl());
             QuotaAlerts.check(this);
             Toast.makeText(this,"Account collegato · lettura riuscita",Toast.LENGTH_SHORT).show();
             finish();
         });
-        connect.setEnabled(false);
+        connect.setEnabled(false);connect.setAlpha(.45f);
         row.addView(reload,new LinearLayout.LayoutParams(0,-2,1));
         row.addView(connect,new LinearLayout.LayoutParams(0,-2,1));
         Fluid.add(root,row,6);

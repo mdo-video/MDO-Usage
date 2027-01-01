@@ -32,8 +32,8 @@ final class WebQuotaSync {
         long last=p.getLong("web_last_success",0);
         return last>0?"Sync "+QuotaUi.age(last,System.currentTimeMillis()):"In attesa di sync";
     }
-    static void connected(Context c){
-        UsageStore.get(c).prefs.edit().putBoolean(KEY,true).putString(STATE,"OK").putLong("web_last_success",System.currentTimeMillis()).putLong("web_last_attempt",System.currentTimeMillis()).apply();
+    static void connected(Context c,String observedUrl){
+        UsageStore.get(c).prefs.edit().putBoolean(KEY,true).putBoolean("web_legacy_route",WebQuotaReader.usageUrl(observedUrl)&&"/codex/settings/usage".equals(android.net.Uri.parse(observedUrl).getPath())).putString(STATE,"OK").putLong("web_last_success",System.currentTimeMillis()).putLong("web_last_attempt",System.currentTimeMillis()).apply();
         nextCheck=0;schedule(c);
     }
     static void pauseForSetup(Context c){setup=true;if(inFlight)finish(generation,"ERROR");}
@@ -95,7 +95,7 @@ final class WebQuotaSync {
                     handler.cancel();h.post(()->finish(id,"ERROR"));
                 }
             });
-            web.loadUrl(WebQuotaReader.URL);
+            web.loadUrl(store.prefs.getBoolean("web_legacy_route",false)?WebQuotaReader.LEGACY:WebQuotaReader.URL);
             h.postDelayed(()->poll(id,0),2500);
             h.postDelayed(()->finish(id,"ERROR"),35_000);
         }catch(RuntimeException e){finish(id,"ERROR");}

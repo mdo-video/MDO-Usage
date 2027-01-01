@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict');
-const {anchor,parseQuotaCard,readQuotaDashboard}=require('../app/src/main/assets/quota_reader');
+const {anchor,parseQuotaCard,parseGroupedCard,readQuotaDashboard}=require('../app/src/main/assets/quota_reader');
 assert.equal(anchor('Limite di utilizzo di 5 ore'),1);
 assert.equal(anchor('Weekly usage limit'),2);
 assert.deepEqual(parseQuotaCard('Limite di utilizzo di 5 ore\n74% rimanente\nSi reimposta Tra 4 h',1),{period:'SHORT',left:74,reset:'si reimposta tra 4 h'});
@@ -12,4 +12,17 @@ const node=(innerText,parentElement)=>({innerText,parentElement,getAttribute:()=
 const body=node(''), a=node('5-hour limit\n74% remaining\nResets in 4 hours',body), b=node('Weekly limit\n96% left\nResets in 7 days',body);
 const doc={body,querySelectorAll:()=>[node('5-hour limit',a),node('Weekly limit',b)]};
 assert.deepEqual(readQuotaDashboard(doc).map(x=>x.left),[74,96]);
-console.log('Web quota parser passed (synthetic cards; no live account)');
+// Exact strings shown by the user's authenticated Italian web screen.
+const short='Limite di utilizzo ogni 5 ore\nRipristino tra 4 h e 11 min\t16% di disponibilità residua';
+const week='Limite settimanale\nRipristino tra 6 giorni e 15 h\t80% di disponibilità residua';
+assert.equal(anchor('Limite di utilizzo ogni 5 ore'),1);
+assert.deepEqual(parseQuotaCard(short,1),{period:'SHORT',left:16,reset:'ripristino tra 4 h e 11 min'});
+assert.deepEqual(parseQuotaCard(week,2),{period:'WEEKLY',left:80,reset:'ripristino tra 6 giorni e 15 h'});
+const group=node(short+'\n'+week,body);
+const actual={body,querySelectorAll:()=>[node('Limite di utilizzo ogni 5 ore',group),node('Limite settimanale',group)]};
+assert.deepEqual(readQuotaDashboard(actual),[
+  {period:'SHORT',left:16,reset:'ripristino tra 4 h e 11 min'},
+  {period:'WEEKLY',left:80,reset:'ripristino tra 6 giorni e 15 h'}
+]);
+assert.equal(parseGroupedCard(short+'\n'+short,1),null);
+console.log('Web quota parser passed, including authenticated Italian screenshot labels and shared card structure.');

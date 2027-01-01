@@ -19,6 +19,9 @@ public class QuotaPanelTest {
         check(QuotaPanel.parse(en.subList(1,en.size()),false,0,800,now,zone).isEmpty(),"header mandatory");
         check(QuotaPanel.readPercent("weekly limit | 70%")==-1,"unlabeled percentage not guessed");
         check(QuotaPanel.readPercent("10% left, 90% used")==-1,"conflicting labels not guessed");
+        check(QuotaPanel.readReset("ripristino tra 4 h e 11 min",QuotaPanel.Period.SHORT,now,zone)==now+251*60_000L,"real web short reset");
+        check(QuotaPanel.readReset("ripristino tra 6 giorni e 15 h",QuotaPanel.Period.WEEKLY,now,zone)==now+159*3600_000L,"real web weekly reset");
+        check(QuotaPanel.resetPrecision("ripristino tra 4 h e 11 min")==60_000L,"minutes precision");
         check(QuotaPanel.readReset("reset at 13:15",QuotaPanel.Period.WEEKLY,now,zone)==0,"weekly day required");
         check(QuotaPanel.readReset("resets in 9 hours",QuotaPanel.Period.SHORT,now,zone)==0,"outside horizon");
         List<QuotaPanel.Line> phone=Arrays.asList(l("Utilizzo e limiti",142),l("Limiti previsti dal piano",245),

@@ -53,7 +53,7 @@ final class QuotaUi {
         long ms=q.reset-now;
         if(ms<=0)return "da verificare";
         if(q.precision>=86400_000L)return "≈ "+((ms+86399999)/86400000)+" g";
-        if(q.precision>=3600_000L)return "≈ "+((ms+3599999)/3600000)+" h";
+        if(q.precision>=3600_000L){long hours=(ms+3599999)/3600000;return "≈ "+(hours>=24?hours/24+" g ":"")+(hours%24)+" h";}
         return (q.precision>0?"≈ ":"")+countdown(q.reset,now);
     }
     static String freshness(UsageStore.Quota a,UsageStore.Quota b,long now){
@@ -70,10 +70,14 @@ final class QuotaUi {
     static String shortTimer(UsageStore.Quota q,long now){
         if(q==null||q.reset<=now)return "—";
         long ms=q.reset-now;
-        String pre=q.precision>0?"≈ ":"";
-        if(ms>=86400_000L||q.precision>=86400_000L)return pre+((ms+86399999)/86400000)+" g";
-        if(ms>=3600_000L||q.precision>=3600_000L)return pre+((ms+3599999)/3600000)+" h";
-        return pre+((ms+59999)/60000)+" min";
+        String pre=q.precision>0?"≈":"";
+        if(q.precision>=86400_000L)return pre+((ms+86399999)/86400000)+"g";
+        if(ms>=86400_000L||q.precision>=3600_000L){
+            long h=(ms+3599999)/3600000;
+            return pre+(h>=24?h/24+"g ":"")+(h%24)+"h";
+        }
+        long m=(ms+59999)/60000;
+        return pre+(m>=60?m/60+"h ":"")+(m%60)+"m";
     }
     static String shortStatus(UsageStore.Quota a,UsageStore.Quota b,long now){
         if(a==null&&b==null)return "Tocca per leggere la quota";
