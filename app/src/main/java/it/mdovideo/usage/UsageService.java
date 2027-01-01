@@ -455,21 +455,28 @@ public final class UsageService extends AccessibilityService {
         chip.setContentDescription(panelExpanded?"MDO Usage, tocca per ridurre.":"MDO Usage, tocca per espandere. Trascina per spostare.");
         chip.setOnTouchListener(new View.OnTouchListener(){
             float x,y;int sx,sy;boolean moved;
+            private void dragTo(MotionEvent e){
+                float dx=e.getRawX()-x,dy=e.getRawY()-y;
+                if(Math.abs(dx)+Math.abs(dy)>Fluid.dp(UsageService.this,7))moved=true;
+                if(moved&&!panelExpanded&&overlay!=null&&!expanded){
+                    Rect frame=popupFrame();
+                    compactX=clamp(sx-Math.round(dx),frame.width()-overlay.getWidth());
+                    compactY=clamp(sy+Math.round(dy),frame.height()-overlay.getHeight());
+                    placeCompact(false);
+                }
+            }
             @Override public boolean onTouch(View v,MotionEvent e){
                 switch(e.getActionMasked()){
                     case MotionEvent.ACTION_DOWN:
                         x=e.getRawX();y=e.getRawY();sx=pos.x;sy=pos.y;moved=false;
                         draggingCompact=!panelExpanded;return true;
                     case MotionEvent.ACTION_MOVE:
-                        float dx=e.getRawX()-x,dy=e.getRawY()-y;
-                        if(Math.abs(dx)+Math.abs(dy)>Fluid.dp(UsageService.this,7))moved=true;
-                        if(moved&&!panelExpanded&&overlay!=null&&!expanded){
-                            Rect frame=popupFrame();
-                            compactX=clamp(sx-Math.round(dx),frame.width()-overlay.getWidth());
-                            compactY=clamp(sy+Math.round(dy),frame.height()-overlay.getHeight());
-                            placeCompact(false);
-                        }return true;
+                        dragTo(e);
+                        return true;
                     case MotionEvent.ACTION_UP:
+                        // Android may coalesce the final MOVE. Use the actual
+                        // release coordinate so the drop lands under the finger.
+                        dragTo(e);
                         draggingCompact=false;
                         if(moved&&!panelExpanded)saveCompactPosition();
                         else if(!moved)v.performClick();
