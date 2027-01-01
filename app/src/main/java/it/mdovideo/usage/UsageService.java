@@ -150,7 +150,9 @@ public final class UsageService extends AccessibilityService {
         fastScanQueued=true;handler.postDelayed(fastScan,delay);
     }
     private void record(String method,long now){
-        store.add(now-modelAt<3000?model:Signals.Model.UNKNOWN,method);
+        Signals.Model detected=now-modelAt<3000?model:Signals.Model.UNKNOWN;
+        store.add(detected,method);
+        WebQuotaSync.noteSend(this,detected);
         Diagnostics.count(method);redraw();
     }
     private boolean editor(AccessibilityNodeInfo n){
@@ -261,6 +263,7 @@ public final class UsageService extends AccessibilityService {
                 if(detector.input(result.editorLength,now))record("composer",now);
             }
             if(detector.scan(result.send,result.stop,now))record("transition",now);
+            WebQuotaSync.observeResponse(this,!result.composer.isEmpty(),result.stop);
             if(result.limit && !limitVisible && store.limit(model,result.reset))notifyLimit(model,result.reset);
             limitVisible=result.limit;
             redraw();
@@ -377,6 +380,7 @@ public final class UsageService extends AccessibilityService {
         return labels;
     }
     private void deactivate(){
+        if(active)WebQuotaSync.responseUnavailable(this);
         active=false;limitVisible=false;previousTick=0;modelAt=0;model=Signals.Model.UNKNOWN;
         detector.resetWindow();lastComposer.setEmpty();lastBounds.setEmpty();composerAt=0;lastComposerLength=-1;hideOverlay();
     }

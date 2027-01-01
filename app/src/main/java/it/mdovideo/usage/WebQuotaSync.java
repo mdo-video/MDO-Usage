@@ -11,12 +11,14 @@ import java.util.*;
 // no private endpoints, no cookie extraction. Android can delay background work.
 final class WebQuotaSync {
     static final String KEY="web_sync_enabled", STATE="web_sync_state";
-    static final long INTERVAL=5*60_000L;
+    static final String PENDING="web_pending_send", READY="web_pending_ready";
     static final int JOB_ID=42011;
     private static final Handler h=new Handler(Looper.getMainLooper());
     private static WebView web;
     private static boolean setup, inFlight;
-    private static long nextCheck;
+    private static long nextCheck,lastStopSeen;
+    private static boolean responding;
+    private static long coveredSend,fetchStarted;
     private static Context app;
     private static int generation;
     static boolean enabled(Context c){return UsageStore.get(c).prefs.getBoolean(KEY,false);}
@@ -29,17 +31,19 @@ final class WebQuotaSync {
         String status=p.getString(STATE,"OFF");
         if("LOGIN".equals(status))return compact?"Accedi di nuovo":"Sessione scaduta: ricollega il tuo account.";
         if("ERROR".equals(status))return compact?"Sync non riuscita":"Lettura web non riuscita; riproverò in automatico.";
+        if(p.getLong(PENDING,0)>0)return responding?(compact?"Dopo risposta…":"Aggiornamento dopo la risposta."):(compact?"Agg. in attesa":"Nuova lettura in coda dopo l’invio.");
         long last=p.getLong("web_last_success",0);
         return last>0?"Sync "+QuotaUi.age(last,System.currentTimeMillis()):"In attesa di sync";
     }
     static void connected(Context c,String observedUrl){
-        UsageStore.get(c).prefs.edit().putBoolean(KEY,true).putBoolean("web_legacy_route",WebQuotaReader.usageUrl(observedUrl)&&"/codex/settings/usage".equals(android.net.Uri.parse(observedUrl).getPath())).putString(STATE,"OK").putLong("web_last_success",System.currentTimeMillis()).putLong("web_last_attempt",System.currentTimeMillis()).apply();
-        nextCheck=0;schedule(c);
+        UsageStore.get(c).prefs.edit().putBoolean(KEY,true).putBoolean("web_legacy_route",WebQuotaReader.usageUrl(observedUrl)&&"/codex/settings/usage".equals(android.net.Uri.parse(observedUrl).getPath())).putString(STATE,"OK").remove(PENDING).remove(READY).putLong("web_last_success",System.currentTimeMillis()).putLong("web_last_attempt",System.currentTimeMillis()).apply();
+        nextCheck=0;responding=false;lastStopSeen=0;schedule(c);
     }
     static void pauseForSetup(Context c){setup=true;if(inFlight)finish(generation,"ERROR");}
     static void resumeAfterSetup(Context c){setup=false;}
     static void disconnect(Context c){
-        UsageStore.get(c).prefs.edit().putBoolean(KEY,false).putString(STATE,"OFF").remove("web_last_success").remove("web_last_attempt").apply();
+        UsageStore.get(c).prefs.edit().putBoolean(KEY,false).putString(STATE,"OFF").remove("web_last_success").remove("web_last_attempt").remove(PENDING).remove(READY).apply();
+        responding=false;lastStopSeen=0;
         if(inFlight)finish(generation,"OFF");
         JobScheduler js=c.getSystemService(JobScheduler.class);if(js!=null)js.cancel(JOB_ID);
         // Only this application's WebView session; not Chrome or ChatGPT.
@@ -54,9 +58,40 @@ final class WebQuotaSync {
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPeriodic(15*60_000L).build());}catch(RuntimeException ignored){}
         }
     }
+    /** Call only from the already deduplicated local send detector. */
+    static void noteSend(Context c,Signals.Model model){
+        if(!enabled(c)||"LOGIN".equals(state(c))||!DynamicSyncPolicy.consumesMaybe(model))return;
+        android.content.SharedPreferences p=UsageStore.get(c).prefs;
+        long now=System.currentTimeMillis();
+        long token=Math.max(now,p.getLong(PENDING,0)+1);
+        p.edit().putLong(PENDING,token).putLong(READY,now+DynamicSyncPolicy.NO_RESPONSE_SIGNAL).apply();
+        nextCheck=0;
+    }
+    /** The Stop control is a transient boolean, never a read of response content. */
+    static void observeResponse(Context c,boolean composerVisible,boolean stop){
+        if(!enabled(c))return;
+        android.content.SharedPreferences p=UsageStore.get(c).prefs;
+        if(p.getLong(PENDING,0)==0){responding=false;lastStopSeen=0;return;}
+        long elapsed=SystemClock.elapsedRealtime();
+        if(stop){responding=true;lastStopSeen=elapsed;return;}
+        if(responding&&composerVisible&&elapsed-lastStopSeen>=DynamicSyncPolicy.STOP_STABLE){
+            responding=false;lastStopSeen=0;
+            p.edit().putLong(READY,System.currentTimeMillis()+DynamicSyncPolicy.AFTER_RESPONSE).apply();
+            nextCheck=0;
+        }else if(responding&&!composerVisible&&elapsed-lastStopSeen>=3_000L)responseUnavailable(c);
+    }
+    static void responseUnavailable(Context c){
+        if(!responding)return;
+        responding=false;lastStopSeen=0;
+        android.content.SharedPreferences p=UsageStore.get(c).prefs;
+        if(p.getLong(PENDING,0)>0)p.edit().putLong(READY,System.currentTimeMillis()+DynamicSyncPolicy.NO_RESPONSE_SIGNAL).apply();
+        nextCheck=0;
+    }
     static void maybe(Context c){
         long e=SystemClock.elapsedRealtime();
-        if(e<nextCheck)return;nextCheck=e+10_000L;
+        if(e<nextCheck)return;
+        boolean queued=UsageStore.get(c).prefs.getLong(PENDING,0)>0;
+        nextCheck=e+(queued?2_000L:10_000L);
         request(c,false);
     }
     static void request(Context c,boolean force){
@@ -65,7 +100,10 @@ final class WebQuotaSync {
         if("LOGIN".equals(state(c)))return;
         long now=System.currentTimeMillis();
         long last=store.prefs.getLong("web_last_attempt",0);
-        if(now-last<(force?10_000L:INTERVAL))return;
+        long pending=store.prefs.getLong(PENDING,0),ready=store.prefs.getLong(READY,0);
+        if(!DynamicSyncPolicy.due(now,last,pending,ready,responding,"ERROR".equals(state(c)),force))return;
+        coveredSend=DynamicSyncPolicy.pendingReady(now,pending,ready,responding)?pending:0;
+        fetchStarted=now;
         app=c.getApplicationContext();
         store.prefs.edit().putLong("web_last_attempt",now).apply();
         inFlight=true;int id=++generation;
@@ -110,7 +148,12 @@ final class WebQuotaSync {
             if(!inFlight||id!=generation)return;
             if(complete(r)){
                 WebQuotaReader.save(app,r);
-                UsageStore.get(app).prefs.edit().putLong("web_last_success",System.currentTimeMillis()).apply();
+                android.content.SharedPreferences prefs=UsageStore.get(app).prefs;
+                android.content.SharedPreferences.Editor edit=prefs.edit().putLong("web_last_success",System.currentTimeMillis());
+                if(DynamicSyncPolicy.acknowledge(coveredSend,prefs.getLong(PENDING,0),prefs.getLong(READY,0),fetchStarted,responding)){
+                    edit.remove(PENDING).remove(READY);responding=false;lastStopSeen=0;
+                }
+                edit.apply();
                 finish(id,"OK");QuotaAlerts.check(app);
             }else if(n<12){h.postDelayed(()->poll(id,n+1),2000);}
             else finish(id,"ERROR");

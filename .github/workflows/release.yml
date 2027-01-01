@@ -30,9 +30,10 @@ jobs:
       - name: Test rilevamento
         run: |
           mkdir -p /tmp/usage-test
-          javac -d /tmp/usage-test app/src/main/java/it/mdovideo/usage/Signals.java app/src/main/java/it/mdovideo/usage/QuotaPanel.java tests/SignalsTest.java tests/QuotaPanelTest.java
+          javac -d /tmp/usage-test app/src/main/java/it/mdovideo/usage/Signals.java app/src/main/java/it/mdovideo/usage/QuotaPanel.java app/src/main/java/it/mdovideo/usage/DynamicSyncPolicy.java tests/SignalsTest.java tests/QuotaPanelTest.java tests/DynamicSyncPolicyTest.java
           java -cp /tmp/usage-test it.mdovideo.usage.SignalsTest
           java -cp /tmp/usage-test it.mdovideo.usage.QuotaPanelTest
+          java -cp /tmp/usage-test it.mdovideo.usage.DynamicSyncPolicyTest
           node tests/WebQuotaTest.js
       - name: Build
         env:
