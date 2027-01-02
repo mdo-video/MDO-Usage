@@ -42,6 +42,9 @@ public final class UsageService extends AccessibilityService {
     private long lastTargetRootAt;
     private boolean otherApplicationVisible;
     private boolean draggingCompact,docked;
+    private boolean overlaySettled,systemPriorityHidden,priorityCheckQueued;
+    private long systemClearAt;
+    private final Runnable priorityCheck=()->{priorityCheckQueued=false;if(this.serviceAlive)updateSystemPrioritySafely();};
     private final Rect dockGap=new Rect();
     private boolean serviceAlive;
     private long previousTick, modelAt, lastScan;
@@ -64,7 +67,7 @@ public final class UsageService extends AccessibilityService {
         store=UsageStore.get(this);
         wm=(WindowManager)getSystemService(WINDOW_SERVICE);
         handler=new Handler(Looper.getMainLooper());
-        fastScanQueued=false;
+        fastScanQueued=false;priorityCheckQueued=false;
         serviceAlive=true;
         Diagnostics.connected();
         try{
@@ -75,9 +78,10 @@ public final class UsageService extends AccessibilityService {
                     |AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED|AccessibilityEvent.TYPE_VIEW_FOCUSED;
             info.flags|=AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS|AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
                         |AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS;
-            // Events are limited to the target app. The periodic foreground check
-            // also hides the overlay when another app is opened.
-            info.packageNames=new String[]{CHAT};
+            // Chat events drive usage detection. SystemUI events are used ONLY
+            // as a signal to re-check window geometry, never notification text,
+            // source nodes, titles, extras, or posted notification contents.
+            info.packageNames=new String[]{CHAT,"com.android.systemui","com.miui.systemui"};
             try{setServiceInfo(info);}catch(RuntimeException e){
                 Diagnostics.failure("configurazione estesa",e);
                 info.flags&=~AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS;
@@ -93,9 +97,15 @@ public final class UsageService extends AccessibilityService {
         try{handleEvent(e);}catch(RuntimeException ex){Diagnostics.failure("evento",ex);if(serviceAlive)queueScan();}
     }
     private void handleEvent(AccessibilityEvent e){
-        if(!serviceAlive || e==null || !store.prefs.getBoolean("enabled",true)
-                || !CHAT.contentEquals(e.getPackageName()==null?"":e.getPackageName()))return;
+        if(!serviceAlive || e==null || !store.prefs.getBoolean("enabled",true))return;
         int type=e.getEventType();
+        boolean chat=CHAT.contentEquals(e.getPackageName()==null?"":e.getPackageName());
+        // Window changes, including heads-up notifications, only trigger
+        // geometry checks. All non-ChatGPT events return before content access.
+        if(type==AccessibilityEvent.TYPE_WINDOWS_CHANGED||(!chat&&
+                (type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED||type==AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)))
+            queuePriorityCheck(35);
+        if(!chat)return;
         Diagnostics.eventType(type);
         if(type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || !active){
             queueScan();
@@ -200,6 +210,63 @@ public final class UsageService extends AccessibilityService {
             && r.centerX()>=lastComposer.centerX()
             && r.centerY()>=lastComposer.top-vertical && r.centerY()<=lastComposer.bottom+vertical;
     }
+    private void queuePriorityCheck(long delay){
+        if(!serviceAlive||overlay==null||handler==null||priorityCheckQueued)return;
+        priorityCheckQueued=true;handler.postDelayed(priorityCheck,delay);
+    }
+    /** Yield to an overlapping interactive system window, e.g. a heads-up
+     * notification. Read its bounds only, never its root, text, or title. */
+    private boolean systemWindowOverlaps(Rect target){
+        if(target.isEmpty())return false;
+        boolean overlap=false;
+        for(AccessibilityWindowInfo window:getWindows()){
+            try{
+                if(window.getType()==AccessibilityWindowInfo.TYPE_SYSTEM){
+                    Rect bounds=new Rect();window.getBoundsInScreen(bounds);
+                    if(!bounds.isEmpty()&&Rect.intersects(target,bounds))overlap=true;
+                }
+            }finally{window.recycle();}
+        }
+        return overlap;
+    }
+    private void setOverlayTouchable(boolean touchable){
+        if(overlay==null||pos==null)return;
+        int flags=touchable?pos.flags&~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            :pos.flags|WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        if(flags==pos.flags)return;
+        pos.flags=flags;
+        if(overlay.isAttachedToWindow())try{wm.updateViewLayout(overlay,pos);}catch(RuntimeException ignored){}
+    }
+    private void updateSystemPrioritySafely(){
+        try{updateSystemPriority();}catch(RuntimeException e){Diagnostics.failure("priorità finestre",e);}
+    }
+    private void updateSystemPriority(){
+        LinearLayout current=overlay;
+        if(current==null||!current.isAttachedToWindow()||current.getWidth()==0||current.getHeight()==0)return;
+        int[] xy=new int[2];current.getLocationOnScreen(xy);
+        Rect target=new Rect(xy[0],xy[1],xy[0]+current.getWidth(),xy[1]+current.getHeight());
+        if(systemWindowOverlaps(target)){
+            systemClearAt=0;
+            if(!systemPriorityHidden){
+                systemPriorityHidden=true;
+                current.animate().cancel();current.setAlpha(0f);setOverlayTouchable(false);
+                Diagnostics.popup(false);
+                if(BuildConfig.DEBUG)android.util.Log.i("MDOUsageLayout","system_priority_hidden");
+            }
+            return;
+        }
+        if(!systemPriorityHidden)return;
+        // A brief clear interval avoids flashing through the exit animation
+        // of a system banner. Nothing is relocated and no quota sync pauses.
+        long now=SystemClock.elapsedRealtime();
+        if(systemClearAt==0){systemClearAt=now;queuePriorityCheck(180);return;}
+        if(now-systemClearAt<150){queuePriorityCheck(180);return;}
+        systemPriorityHidden=false;systemClearAt=0;
+        if(overlaySettled){
+            setOverlayTouchable(true);current.setAlpha(1f);Diagnostics.popup(true);
+            if(BuildConfig.DEBUG)android.util.Log.i("MDOUsageLayout","system_priority_restored");
+        }
+    }
     private boolean screenAvailable(){
         PowerManager p=(PowerManager)getSystemService(POWER_SERVICE);
         KeyguardManager k=(KeyguardManager)getSystemService(KEYGUARD_SERVICE);
@@ -256,6 +323,7 @@ public final class UsageService extends AccessibilityService {
         if(!screenAvailable()){
             Diagnostics.reason("schermo non interattivo");deactivate();return;
         }
+        updateSystemPriority();
         AccessibilityNodeInfo root=chatRoot();
         if(root==null){
             Diagnostics.reason("nessuna finestra ChatGPT attiva");Diagnostics.missing();
@@ -577,7 +645,7 @@ public final class UsageService extends AccessibilityService {
     }
     private void showOverlay(){
         if(overlay!=null)return;
-        expanded=false;
+        expanded=false;overlaySettled=false;systemPriorityHidden=false;systemClearAt=0;
         overlay=Fluid.col(this);
         overlay.setBackground(Fluid.bordered(this,0xFF17241F,0xFF729789,20));
         int pad=Fluid.dp(this,13);overlay.setPadding(pad,Fluid.dp(this,11),pad,Fluid.dp(this,11));
@@ -585,7 +653,7 @@ public final class UsageService extends AccessibilityService {
         pos=new WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT,WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-                |WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,PixelFormat.TRANSLUCENT);
+                |WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN|WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,PixelFormat.TRANSLUCENT);
         pos.softInputMode=WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING;
         if(Build.VERSION.SDK_INT>=30){
             pos.setFitInsetsTypes(0);
@@ -709,7 +777,7 @@ public final class UsageService extends AccessibilityService {
         // Do not expose a frame measured with the old window size/gravity.
         // Android can otherwise briefly draw the expanded panel near the
         // compact anchor and jump to the center on the following layout pass.
-        overlay.animate().cancel();overlay.setAlpha(0f);
+        overlaySettled=false;overlay.animate().cancel();overlay.setAlpha(0f);setOverlayTouchable(false);
         expanded=value;
         rebuildOverlay();
         redraw();
@@ -753,7 +821,12 @@ public final class UsageService extends AccessibilityService {
             if((!stable||attempt<2)&&attempt<7){
                 settleOverlay(revision,attempt+1,actual);return;
             }
-            current.animate().alpha(1f).setDuration(100).start();
+            overlaySettled=true;
+            updateSystemPrioritySafely();
+            if(!systemPriorityHidden){
+                setOverlayTouchable(true);current.animate().alpha(1f).setDuration(100).start();
+                Diagnostics.popup(true);
+            }
         },attempt==0?55L:40L);
     }
     private void saveCompactPosition(){
@@ -848,8 +921,10 @@ public final class UsageService extends AccessibilityService {
         if(overlay==null||expanded||pos==null)return;
         int oldX=pos.x,oldY=pos.y,oldGravity=pos.gravity;
         setCompactLayoutParams();
-        if((oldX!=pos.x||oldY!=pos.y||oldGravity!=pos.gravity)&&overlay.isAttachedToWindow())
+        if((oldX!=pos.x||oldY!=pos.y||oldGravity!=pos.gravity)&&overlay.isAttachedToWindow()){
             try{wm.updateViewLayout(overlay,pos);}catch(RuntimeException ignored){}
+            queuePriorityCheck(35);
+        }
     }
     @Override public void onConfigurationChanged(android.content.res.Configuration config){
         super.onConfigurationChanged(config);
@@ -930,7 +1005,10 @@ public final class UsageService extends AccessibilityService {
             ++overlayRevision;overlay.animate().cancel();
             try{wm.removeViewImmediate(overlay);}catch(RuntimeException ignored){}
         }
-        overlay=null;chip=null;compact=null;status=null;refreshButton=null;quotaShort=null;quotaWeek=null;expanded=false;draggingCompact=false;Diagnostics.popup(false);
+        overlay=null;chip=null;compact=null;status=null;refreshButton=null;quotaShort=null;quotaWeek=null;expanded=false;draggingCompact=false;
+        overlaySettled=false;systemPriorityHidden=false;systemClearAt=0;
+        if(handler!=null)handler.removeCallbacks(priorityCheck);
+        priorityCheckQueued=false;Diagnostics.popup(false);
     }
     @Override public void onInterrupt(){deactivate();}
     @Override public boolean onUnbind(Intent i){shutdown();return super.onUnbind(i);}

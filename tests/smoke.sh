@@ -203,6 +203,28 @@ adb shell input keyevent 4
 sleep 2
 assert_stationary
 echo 'Fixed popup: keyboard open/close preserves identical bounds.'
+# Test a genuine high-importance SystemUI heads-up banner rather than a
+# synthetic rectangle. Notification content is never inspected by MDO Usage.
+adb shell settings put global heads_up_notifications_enabled 1
+adb shell pm grant mdotest.usagefixture android.permission.POST_NOTIFICATIONS
+adb shell am broadcast -a mdotest.usagefixture.SHOW_BANNER -n mdotest.usagefixture/.NotificationProbe >/dev/null
+HIDDEN=false
+for attempt in {1..10}; do
+  sleep .25
+  if message=$(popup_bounds 2>&1); then continue; fi
+  if [[ "$message" == "No visible popup" ]] && adb logcat -d -s MDOUsageLayout:I '*:S' | grep -q 'system_priority_hidden'; then HIDDEN=true; break; fi
+done
+if [[ "$HIDDEN" != "true" ]]; then
+  echo 'Notification did not suppress the overlapping popup.'
+  adb shell dumpsys window windows | grep -E 'NotificationShade|StatusBar|HeadsUp' | head -20 || true
+  exit 1
+fi
+adb shell am broadcast -a mdotest.usagefixture.CANCEL_BANNER -n mdotest.usagefixture/.NotificationProbe >/dev/null
+sleep 2
+assert_stationary
+adb logcat -d -s MDOUsageLayout:I '*:S' | grep -q 'system_priority_restored'
+echo 'System notification has priority; popup disappears during overlap and returns at identical coordinates.'
+
 # Move slightly away from the anchor; release within its magnetic radius.
 anchorx=$(((ax+bx)/2)); anchory=$(((ay+by)/2))
 adb shell input swipe "$anchorx" "$anchory" $((anchorx+sw/28)) $((anchory+sh/65)) 500
