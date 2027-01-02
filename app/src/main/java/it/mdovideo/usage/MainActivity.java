@@ -56,15 +56,15 @@ public final class MainActivity extends Activity {
     private TextView title(String s,int size){return Fluid.text(this,s,size,Fluid.ink(this),true);}
     private TextView note(String s){return Fluid.text(this,s,13,Fluid.muted(this),false);}
     private LinearLayout card(){
-        LinearLayout l=Fluid.col(this);Fluid.pad(this,l,17);
-        l.setBackground(Fluid.bordered(this,Fluid.panel(this),Fluid.dark(this)?0xFF35413D:0xFFE0E8E2,24));
+        LinearLayout l=Fluid.col(this);Fluid.pad(this,l,16);
+        l.setBackground(Fluid.bordered(this,Fluid.panel(this),Fluid.dark(this)?0xFF35413D:0xFFE0E8E2,20));
         Fluid.add(content,l,12);return l;
     }
     private TextView button(String s,boolean filled,Runnable action){
-        TextView t=Fluid.text(this,s,14,filled?0xFF0C2C20:Fluid.accent(this),true);
-        t.setGravity(Gravity.CENTER);t.setMinHeight(Fluid.dp(this,46));
+        TextView t=Fluid.text(this,s,15,filled?0xFF0C2C20:Fluid.accent(this),true);
+        t.setGravity(Gravity.CENTER);t.setMinHeight(Fluid.dp(this,48));
         t.setPadding(Fluid.dp(this,14),Fluid.dp(this,8),Fluid.dp(this,14),Fluid.dp(this,8));
-        t.setBackground(Fluid.rounded(this,filled?Fluid.GREEN:(Fluid.dark(this)?0xFF2C3D36:0xFFE7F2EB),18));
+        t.setBackground(Fluid.rounded(this,filled?Fluid.GREEN:(Fluid.dark(this)?0xFF2C3D36:0xFFE7F2EB),20));
         t.setOnClickListener(v->action.run());return t;
     }
     private void render(){
